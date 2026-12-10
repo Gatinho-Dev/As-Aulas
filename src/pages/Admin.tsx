@@ -735,7 +735,8 @@ export function AvisosAdmin({ autorId, turmaIds, turmaFixa }: { autorId: string;
       turmaIds ? baseTurmas.in('id', turmaIds) : baseTurmas,
     ]);
     if (a.error) setMsg({ tipo: 'erro', texto: 'Não foi possível carregar os avisos.' });
-    setAvisos((a.data ?? []) as unknown as AvisoAdmin[]);
+    const lista = (a.data ?? []) as unknown as AvisoAdmin[];
+    setAvisos(turmaFixa ? lista.filter((aviso) => aviso.announcement_targets.some((alvo) => alvo.class_id === turmaFixa)) : lista);
     setTurmas((t.data ?? []) as TurmaAdmin[]);
   }
 

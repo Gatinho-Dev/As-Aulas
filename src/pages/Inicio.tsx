@@ -556,13 +556,14 @@ export default function Inicio() {
 }
 
 function PreviaPainel() {
+  const [marcada, setMarcada] = useState(false);
   const hoje = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
 
   return (
     <div className="relative mx-auto max-w-md">
       <div
         aria-hidden="true"
-        className="absolute -inset-3 rounded-[2rem] bg-azul/5 ring-1 ring-azul/10 dark:bg-azul/10"
+        className="pointer-events-none absolute -inset-3 rounded-[2rem] bg-azul/5 ring-1 ring-azul/10 dark:bg-azul/10"
       />
       <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/10 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
@@ -579,7 +580,7 @@ function PreviaPainel() {
 
         <ul className="divide-y divide-slate-100 dark:divide-slate-800">
           {HOJE.map((item) => {
-            const feita = item.status === 'Concluída';
+            const feita = item.status === 'Concluída' || (item === HOJE[0] && marcada);
             return (
               <li key={item.titulo} className="flex items-center gap-3 px-5 py-3.5">
                 <span
@@ -596,8 +597,8 @@ function PreviaPainel() {
                   </span>
                   <span className="block truncate text-sm font-semibold text-tinta dark:text-slate-100">{item.titulo}</span>
                 </span>
-                <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${item.chip}`}>
-                  {item.status}
+                <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${feita ? 'bg-verde/10 text-verde' : item.chip}`}>
+                  {feita ? 'Concluída' : item.status}
                 </span>
               </li>
             );
@@ -626,7 +627,11 @@ function PreviaPainel() {
           </div>
         </div>
       </div>
-      <p className="mt-3 text-center text-xs text-slate-400">Prévia do painel do aluno</p>
+      <p className="mt-3 text-center text-xs text-slate-400">Prévia interativa do painel do aluno</p>
+      <button type="button" aria-pressed={marcada} onClick={() => setMarcada(!marcada)}
+        className="mx-auto mt-2 block min-h-11 rounded-xl border border-current px-4 text-sm font-semibold text-azul dark:text-indigo-300">
+        {marcada ? 'Desfazer conclusão' : 'Experimentar concluir a lição'}
+      </button>
     </div>
   );
 }

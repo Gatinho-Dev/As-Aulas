@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
-import { Bell, BookOpen, ClipboardCheck, FolderKanban, GraduationCap, Megaphone } from 'lucide-react';
+import { Navigate } from 'react-router-dom';
+import { BookOpen, ClipboardCheck, GraduationCap, Megaphone } from 'lucide-react';
 import { ThinkingOrb } from 'thinking-orbs';
 import { useAuth } from '../auth/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -63,7 +63,7 @@ export default function PainelProfessor() {
       </div>
     );
   }
-  const idsTurmas = (turmas ?? []).map((t) => t.id);
+
   const nome = solic?.full_name ?? profile?.display_name ?? 'Professor(a)';
   if (!session) return <Navigate to="/professores" replace />;
   if (solic && solic.status === 'pendente' && profile?.role !== 'admin') {
@@ -95,7 +95,7 @@ export default function PainelProfessor() {
       </div>
     );
   }
-  if (profile && profile.role !== 'teacher' && profile.role !== 'admin') return <Navigate to="/" replace />;
+  if (profile?.role !== 'teacher' && profile?.role !== 'admin') return <Navigate to="/" replace />;
 
   function escolher(id: string) {
     setSelecionada(id);
@@ -112,16 +112,16 @@ export default function PainelProfessor() {
       <button type="button" onClick={() => void signOut()} className="min-h-10 rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold hover:bg-slate-100 dark:border-slate-700">Sair</button>
     </header>
     <section aria-labelledby="titulo-prof" className="space-y-6">
-      <div className="overflow-hidden rounded-[1.75rem] bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-500 p-6 text-white shadow-xl sm:p-8">
+      <div className="overflow-hidden rounded-[1.75rem] bg-indigo-950 p-6 text-white shadow-xl sm:p-8">
         <p className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em]">
           <GraduationCap className="size-4" aria-hidden />
           Painel do professor
         </p>
         <h1 id="titulo-prof" className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">
-          Olá, {nome.split(' ')[0]}. Para qual sala vamos publicar hoje?
+          Planejamento de {nome.split(' ')[0]}
         </h1>
         <p className="mt-1 text-sm text-indigo-50">
-          Escolha a sala abaixo e use os formulários. Tudo sai publicado direto para os alunos daquela turma.
+          Escolha a sala abaixo e use os formulários. Atividades podem ficar em rascunho. Ao publicar, elas aparecem para os alunos da sala selecionada.
         </p>
       </div>
 
@@ -173,27 +173,6 @@ export default function PainelProfessor() {
         )}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        {[
-          { icone: BookOpen, titulo: 'Lição de casa', texto: 'Tarefa rápida para a próxima aula.' },
-          { icone: FolderKanban, titulo: 'Trabalho', texto: 'Pesquisa, cartaz ou grupo.' },
-          { icone: ClipboardCheck, titulo: 'Prova', texto: 'Data, matéria e horário.' },
-        ].map((c) => (
-          <div
-            key={c.titulo}
-            className="flex items-center gap-3 rounded-[1.5rem] border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
-          >
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-              <c.icone className="size-5" aria-hidden />
-            </span>
-            <div>
-              <p className="text-sm font-bold">{c.titulo}</p>
-              <p className="text-xs text-slate-500">{c.texto}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-
       <div role="tablist" aria-label="O que publicar" className="grid grid-cols-2 gap-1 rounded-2xl bg-slate-100 p-1 dark:bg-slate-800">
         {(
           [
@@ -220,21 +199,14 @@ export default function PainelProfessor() {
       {turmas !== null && turmas.length > 0 && userId && selecionada && (
         <div className="rounded-[1.75rem] border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-900/40 sm:p-4">
           {aba === 'atividades' ? (
-            <AtividadesAdmin autorId={userId} turmaIds={idsTurmas} turmaFixa={selecionada} />
+            <AtividadesAdmin autorId={userId} key={selecionada} turmaIds={[selecionada]} turmaFixa={selecionada} />
           ) : (
-            <AvisosAdmin autorId={userId} turmaIds={idsTurmas} turmaFixa={selecionada} />
+            <AvisosAdmin autorId={userId} key={selecionada} turmaIds={[selecionada]} turmaFixa={selecionada} />
           )}
         </div>
       )}
 
-      <p className="flex items-center gap-2 text-xs text-slate-400">
-        <Bell className="size-4" aria-hidden />
-        Os alunos da sala {turmaAtual?.name ?? 'selecionada'} recebem tudo na hora. Precisa de outra sala?{' '}
-        <Link to="/professores" className="font-semibold text-indigo-600 hover:underline">
-          Fale com a direção
-        </Link>
-        .
-      </p>
+      {turmaAtual && <p className="text-sm text-slate-500">Para incluir outra sala no seu painel, fale com a direção da escola.</p>}
     </section>
     </main>
   );

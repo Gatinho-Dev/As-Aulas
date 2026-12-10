@@ -185,3 +185,15 @@ a {
   outline: 2px solid #3563e9;
   outline-offset: 2px;
 }
+
+.filtros-licoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block: 20px;
+  padding: 16px;
+  border: 1px solid #cbd5e1;
+  border-radius: 16px;
+}
+.filtros-licoes label { display: grid; flex: 1 1 160px; gap: 4px; font-size: .875rem; font-weight: 600; }
+.filtros-licoes select { min-height: 44px; width: 100%; border: 1px solid #94a3b8; border-radius: 8px; padding-inline: 12px; background: Canvas; color: CanvasText; }

@@ -8,6 +8,7 @@ import ProfessorResponsavel from '../components/ProfessorResponsavel';
 import {
   carregarProfessores,
   formatDateTime,
+  dayKey,
   professorDe,
   statusOf,
   type AssignmentRow,
@@ -21,9 +22,12 @@ export default function Assignments() {
   const [progress, setProgress] = useState<Record<string, Progress>>({});
   const [error, setError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const { principalId } = useTurmaPrincipal();
+  const [ano, setAno] = useState('');
+  const [situacao, setSituacao] = useState('');
+  const { principalId, carregando } = useTurmaPrincipal();
 
   const load = useCallback(async () => {
+    if (!userId) return;
     setError(null);
     const [a, p, professores] = await Promise.all([
       supabase
@@ -34,7 +38,7 @@ export default function Assignments() {
         .eq('type', 'licao_casa')
         .eq('status', 'publicada')
         .order('due_at', { ascending: true }),
-      supabase.from('assignment_progress').select('assignment_id, personal_status, completed_at'),
+      supabase.from('assignment_progress').select('assignment_id, personal_status, completed_at').eq('user_id', userId),
       carregarProfessores(),
     ]);
     if (a.error || p.error) {
@@ -51,7 +55,7 @@ export default function Assignments() {
     const map: Record<string, Progress> = {};
     for (const row of (p.data ?? []) as Progress[]) map[row.assignment_id] = row;
     setProgress(map);
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     void load();
@@ -79,7 +83,7 @@ export default function Assignments() {
     await load();
   }
 
-  if (items === null) {
+  if (items === null || carregando) {
     return (
       <div className="space-y-3" role="status" aria-label="Carregando lições">
         {[0, 1, 2].map((i) => (
@@ -89,26 +93,42 @@ export default function Assignments() {
     );
   }
 
+  const daTurma = principalId ? items.filter((item) => item.class_id === principalId) : items;
+  const anoDaEntrega = (item: AssignmentRow) => dayKey(item.due_at).slice(0, 4);
+  const anos = Array.from(new Set(daTurma.map(anoDaEntrega))).sort().reverse();
+  const visiveis = daTurma.filter((item) =>
+    (!ano || anoDaEntrega(item) === ano) &&
+    (!situacao || statusOf(item.due_at, progress[item.id]?.personal_status) === situacao)
+  );
   return (
     <section aria-labelledby="titulo-licoes">
       <h1 id="titulo-licoes" className="text-2xl font-bold">Lições de casa</h1>
 
+      <div className="filtros-licoes" role="group" aria-label="Filtrar lições">
+        <label><span id="filtro-ano">Ano da entrega</span><select aria-labelledby="filtro-ano" value={ano} onChange={(e) => setAno(e.target.value)}>
+          <option value="">Todos os anos</option>{anos.map((valor) => <option key={valor}>{valor}</option>)}
+        </select></label>
+        <label><span id="filtro-situacao">Situação</span><select aria-labelledby="filtro-situacao" value={situacao} onChange={(e) => setSituacao(e.target.value)}>
+          <option value="">Todas</option><option value="pendente">Pendentes</option>
+          <option value="atrasada">Atrasadas</option><option value="concluida">Concluídas</option>
+        </select></label>
+      </div>
       {error && (
         <p role="alert" className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
           {error}
         </p>
       )}
 
-      {(principalId ? items.filter((i) => !i.class_id || i.class_id === principalId) : items).length === 0 && !error ? (
+      {visiveis.length === 0 && !error ? (
         <div className="mt-8 rounded-xl border border-dashed border-slate-300 p-10 text-center dark:border-slate-700">
-          <p className="font-medium">Nenhuma lição de casa publicada para você ainda.</p>
+          <p className="font-medium">{daTurma.length ? 'Nenhuma lição com esses filtros.' : 'Nenhuma lição publicada para sua turma.'}</p>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Quando sua turma tiver lições publicadas, elas aparecerão aqui.
+            {daTurma.length ? 'Escolha outro ano ou outra situação acima.' : 'Quando sua turma tiver lições publicadas, elas aparecerão aqui.'}
           </p>
         </div>
       ) : (
         <ul className="mt-6 space-y-3">
-          {(principalId ? items.filter((i) => !i.class_id || i.class_id === principalId) : items).map((item) => {
+          {visiveis.map((item) => {
             const status = statusOf(item.due_at, progress[item.id]?.personal_status);
             const concluida = status === 'concluida';
             return (
