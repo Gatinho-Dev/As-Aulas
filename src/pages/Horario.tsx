@@ -8,11 +8,11 @@ import { TZ } from './assignmentUtils';
 
 const NOMES_INGLES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 
-/** Índice do dia da semana local (0 = segunda). Fim de semana cai na segunda. */
+/** Índice do dia da semana local (0 = segunda). Fim de semana retorna -1. */
 function diaAtual(): number {
   const nome = new Date().toLocaleDateString('en-US', { timeZone: TZ, weekday: 'long' });
   const i = NOMES_INGLES.indexOf(nome);
-  return i === -1 ? 0 : i;
+  return i;
 }
 
 /** Valida a grade vinda do banco antes de renderizar. */
@@ -66,7 +66,7 @@ function CartaoIntervalo() {
 export default function Horario() {
   const { session } = useAuth();
   const userId = session?.user.id;
-  const [dia, setDia] = useState(diaAtual);
+  const [dia, setDia] = useState(() => Math.max(0, diaAtual()));
   const hoje = diaAtual();
   const [estado, setEstado] = useState<Estado>({ fase: 'carregando' });
 

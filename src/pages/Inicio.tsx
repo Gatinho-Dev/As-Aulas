@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { useState, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { supabase } from '../lib/supabase';
 import {
   ArrowRight,
   CalendarDays,
@@ -101,7 +102,31 @@ const PERGUNTAS = [
   },
 ];
 
+const DEMO_NICK = 'teste';
+const DEMO_PASSWORD = 'demo1234';
+
 export default function Inicio() {
+  const navigate = useNavigate();
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoErro, setDemoErro] = useState<string | null>(null);
+
+  async function entrarDemo() {
+    if (demoBusy) return;
+    setDemoErro(null);
+    setDemoBusy(true);
+    try {
+      const { data: email, error: erroBusca } = await supabase.rpc('email_de_login_por_nick', { p_nick: DEMO_NICK });
+      if (erroBusca || !email) throw new Error('busca');
+      const { error } = await supabase.auth.signInWithPassword({ email, password: DEMO_PASSWORD });
+      if (error) throw error;
+      navigate('/licoes', { replace: true });
+    } catch {
+      setDemoErro('Não foi possível entrar na demonstração. Tente novamente.');
+    } finally {
+      setDemoBusy(false);
+    }
+  }
+
   return (
     <div className="min-h-dvh bg-white font-body text-tinta dark:bg-slate-950 dark:text-slate-100">
       <a
@@ -126,6 +151,13 @@ export default function Inicio() {
             ))}
           </nav>
           <div className="flex items-center gap-1.5 sm:gap-2">
+            <Link
+              to="/professores"
+              className="hidden items-center gap-1.5 rounded-lg px-2.5 py-2 text-sm font-semibold text-tinta-suave transition-colors hover:bg-azul-claro hover:text-marinho sm:inline-flex dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-white"
+            >
+              <GraduationCap className="size-4" aria-hidden="true" />
+              Área dos professores
+            </Link>
             <Link
               to="/entrar"
               className="rounded-lg px-2.5 py-2 text-sm font-semibold text-marinho transition-colors hover:bg-azul-claro dark:text-slate-200 dark:hover:bg-slate-900 sm:px-3"
@@ -204,9 +236,8 @@ export default function Inicio() {
                 </Liquid.Item>
               </Liquid>
 
-              <p className="mt-4 text-sm text-slate-500 dark:text-slate-500">
-                Leva menos de um minuto. Você só precisa de um nick e da sua turma.
-              </p>
+              <p className="mt-4 text-sm text-slate-500 dark:text-slate-500">Leva menos de um minuto. Você só precisa de um nick e da sua turma.</p>
+              <p className="mt-3 text-sm"><Link to="/professores" className="font-semibold text-azul hover:underline">É professor? Entre na área dos professores</Link></p>
             </div>
 
             <div className="entrada entrada-2">
@@ -388,6 +419,16 @@ export default function Inicio() {
                 ))}
               </ol>
             </div>
+
+            <div className="mx-auto mt-12 max-w-2xl rounded-2xl border border-slate-200 bg-fundo p-6 text-center dark:border-slate-800 dark:bg-slate-900/40">
+              <h3 className="font-display text-lg font-semibold text-marinho dark:text-white">Quer ver por dentro antes de criar sua conta?</h3>
+              <p className="mt-2 text-sm leading-relaxed text-tinta-suave dark:text-slate-400">Entre na conta de demonstração com um toque, sem senha. Ela já vem com lições, trabalho e prova de exemplo para marcar como concluídas — elas ficam lá para sempre e o passo a passo de como usar aparece sozinho.</p>
+              <button type="button" onClick={() => void entrarDemo()} disabled={demoBusy} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-azul px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-azul/20 transition-colors hover:bg-indigo-800 disabled:opacity-60">
+                {demoBusy ? 'Entrando…' : 'Entrar na conta de demonstração'}
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </button>
+              {demoErro && (<p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">{demoErro}</p>)}
+            </div>
           </div>
         </section>
 
@@ -496,9 +537,8 @@ export default function Inicio() {
             <Link to="/entrar" className="font-medium text-tinta-suave hover:text-azul dark:text-slate-400">
               Entrar
             </Link>
-            <Link to="/entrar?modo=criar" className="font-medium text-tinta-suave hover:text-azul dark:text-slate-400">
-              Criar conta
-            </Link>
+            <Link to="/entrar?modo=criar" className="font-medium text-tinta-suave hover:text-azul dark:text-slate-400">Criar conta</Link>
+            <Link to="/professores" className="font-medium text-tinta-suave hover:text-azul dark:text-slate-400">Área dos professores</Link>
             <a href="#recursos" className="font-medium text-tinta-suave hover:text-azul dark:text-slate-400">
               Recursos
             </a>
@@ -516,13 +556,14 @@ export default function Inicio() {
 }
 
 function PreviaPainel() {
+  const [marcada, setMarcada] = useState(false);
   const hoje = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
 
   return (
     <div className="relative mx-auto max-w-md">
       <div
         aria-hidden="true"
-        className="absolute -inset-3 rounded-[2rem] bg-azul/5 ring-1 ring-azul/10 dark:bg-azul/10"
+        className="pointer-events-none absolute -inset-3 rounded-[2rem] bg-azul/5 ring-1 ring-azul/10 dark:bg-azul/10"
       />
       <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/10 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
@@ -539,7 +580,7 @@ function PreviaPainel() {
 
         <ul className="divide-y divide-slate-100 dark:divide-slate-800">
           {HOJE.map((item) => {
-            const feita = item.status === 'Concluída';
+            const feita = item.status === 'Concluída' || (item === HOJE[0] && marcada);
             return (
               <li key={item.titulo} className="flex items-center gap-3 px-5 py-3.5">
                 <span
@@ -556,8 +597,8 @@ function PreviaPainel() {
                   </span>
                   <span className="block truncate text-sm font-semibold text-tinta dark:text-slate-100">{item.titulo}</span>
                 </span>
-                <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${item.chip}`}>
-                  {item.status}
+                <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${feita ? 'bg-verde/10 text-verde' : item.chip}`}>
+                  {feita ? 'Concluída' : item.status}
                 </span>
               </li>
             );
@@ -586,7 +627,11 @@ function PreviaPainel() {
           </div>
         </div>
       </div>
-      <p className="mt-3 text-center text-xs text-slate-400">Prévia do painel do aluno</p>
+      <p className="mt-3 text-center text-xs text-slate-400">Prévia interativa do painel do aluno</p>
+      <button type="button" aria-pressed={marcada} onClick={() => setMarcada(!marcada)}
+        className="mx-auto mt-2 block min-h-11 rounded-xl border border-current px-4 text-sm font-semibold text-azul dark:text-indigo-300">
+        {marcada ? 'Desfazer conclusão' : 'Experimentar concluir a lição'}
+      </button>
     </div>
   );
 }
