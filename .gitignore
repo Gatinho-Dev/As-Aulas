@@ -6,3 +6,5 @@ devserver.log
 devserver.pid
 *.tsbuildinfo
 /freebuff-sites-build/
+/test-results/
+/playwright-report/
