@@ -1,8 +1,9 @@
+import { formatDate } from '../lib/datas';
 import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { supabase } from '../lib/supabase';
 import { inputClass } from './Login';
-import { ANOS_FUND2, letraDaTurma } from './Turmas';
+import { anosDisponiveis } from '../components/SeletorTurma';
 
 type Solicitacao = {
   id: string;
@@ -15,6 +16,7 @@ type Solicitacao = {
   status: 'pendente' | 'aprovado' | 'rejeitado';
   admin_note: string | null;
   created_at: string;
+  updated_at: string;
 };
 
 type ProfessorAtual = {
@@ -50,9 +52,9 @@ export default function ProfessoresAdmin() {
       supabase.from('classes').select('id, name, school_year').eq('active', true).order('name'),
       supabase.from('teacher_classes').select('teacher_id, class_id, classes(name)'),
     ]);
-    if (s.error) setMsg({ tipo: 'erro', texto: 'Não foi possível carregar as solicitações.' });
+    if (s.error || p.error || t.error || vinc.error) setMsg({ tipo: 'erro', texto: 'Não foi possível carregar as solicitações.' });
     setSols((s.data ?? []) as Solicitacao[]);
-    setTurmas(((t.data ?? []) as TurmaOpcao[]).filter((x) => ANOS_FUND2.includes(x.school_year)));
+    setTurmas((t.data ?? []) as TurmaOpcao[]);
     const mapaTurmas = new Map<string, string[]>();
     for (const v of (vinc.data ?? []) as unknown as { teacher_id: string; classes: { name: string } | { name: string }[] | null }[]) {
       const l = mapaTurmas.get(v.teacher_id) ?? [];
@@ -90,21 +92,14 @@ export default function ProfessoresAdmin() {
     setFMateria(s.subject);
     setFEmail(s.email_contact);
     setFAnos([...(s.years ?? [])].sort());
-    setFSalas(
-      (s.class_ids ?? [])
-        .map((id) => {
-          const t = turmas.find((x) => x.id === id);
-          return t ? `${t.school_year}${letraDaTurma(t.name)}` : null;
-        })
-        .filter((v): v is string => !!v),
-    );
+    setFSalas(s.class_ids ?? []);
     setMsg(null);
   }
 
   function salasDisponiveis(anos: number[]) {
     return turmas
       .filter((t) => anos.includes(t.school_year))
-      .map((t) => ({ key: `${t.school_year}${letraDaTurma(t.name)}`, id: t.id, nome: t.name, ano: t.school_year }))
+      .map((t) => ({ key: t.id, id: t.id, nome: t.name, ano: t.school_year }))
       .sort((a, b) => a.ano - b.ano || a.nome.localeCompare(b.nome, 'pt-BR'));
   }
 
@@ -118,6 +113,10 @@ export default function ProfessoresAdmin() {
     const ids = salasDisponiveis(fAnos)
       .filter((s) => fSalas.includes(s.key))
       .map((s) => s.id);
+    if (ids.length === 0) {
+      setMsg({ tipo: 'erro', texto: 'Escolha pelo menos uma sala ativa.' });
+      return;
+    }
     setOcupado(true);
     const { error } = await supabase
       .from('teacher_requests')
@@ -128,7 +127,7 @@ export default function ProfessoresAdmin() {
         years: fAnos,
         class_ids: ids,
       })
-      .eq('id', editando.id);
+      .eq('id', editando.id).eq('status', editando.status).eq('updated_at', editando.updated_at).select('id').single();
     setOcupado(false);
     if (error) {
       setMsg({ tipo: 'erro', texto: 'Não foi possível salvar. Tente novamente.' });
@@ -139,58 +138,35 @@ export default function ProfessoresAdmin() {
     void carregar();
   }
 
-  async function aprovar(s: Solicitacao) {
-    if (!window.confirm(`Aprovar ${s.full_name} (${s.subject})? Ele já poderá publicar nas salas escolhidas.`)) return;
-    setOcupado(true);
-    setMsg(null);
-    try {
-      // 1) vira professor
-      const { error: e1 } = await supabase.from('profiles').update({ role: 'teacher' }).eq('id', s.user_id);
-      if (e1) throw new Error('role');
-      // 2) vincula salas
-      if (s.class_ids.length > 0) {
-        const { error: e2 } = await supabase
-          .from('teacher_classes')
-          .upsert(s.class_ids.map((class_id) => ({ teacher_id: s.user_id, class_id })), { onConflict: 'teacher_id,class_id' });
-        if (e2) throw new Error('vinculo');
-      }
-      // 3) marca solicitação
-      const { error: e3 } = await supabase
-        .from('teacher_requests')
-        .update({ status: 'aprovado', reviewed_at: new Date().toISOString(), reviewed_by: session?.user.id ?? null })
-        .eq('id', s.id);
-      if (e3) throw new Error('status');
-      setMsg({ tipo: 'ok', texto: `${s.full_name} aprovado e já pode publicar.` });
-    } catch {
-      setMsg({ tipo: 'erro', texto: 'Não foi possível aprovar. Verifique sua permissão e tente de novo.' });
-    } finally {
-      setOcupado(false);
-      void carregar();
+  async function revisar(s: Solicitacao, aprovar: boolean) {
+    if (ocupado || !session) return;
+    const salas = turmas.filter((t) => s.class_ids.includes(t.id)).map((t) => t.name);
+    if (aprovar && (!salas.length || salas.length !== s.class_ids.length)) {
+      setMsg({ tipo: 'erro', texto: 'Edite o cadastro e escolha salas ativas antes de aprovar.' });
+      return;
     }
-  }
-
-  async function rejeitar(s: Solicitacao) {
-    if (!window.confirm(`Rejeitar a solicitação de ${s.full_name}?`)) return;
-    const { error } = await supabase
-      .from('teacher_requests')
-      .update({ status: 'rejeitado', reviewed_at: new Date().toISOString(), reviewed_by: session?.user.id ?? null })
-      .eq('id', s.id);
-    if (error) setMsg({ tipo: 'erro', texto: 'Não foi possível rejeitar.' });
-    else setMsg({ tipo: 'ok', texto: 'Solicitação rejeitada.' });
-    void carregar();
+    if (!window.confirm(aprovar
+      ? `Aprovar ${s.full_name} (${s.subject}) para publicar em ${salas.join(', ')}?`
+      : `Rejeitar a solicitação de ${s.full_name}?`)) return;
+    setOcupado(true);
+    const { error } = await supabase.from('teacher_requests')
+      .update({ status: aprovar ? 'aprovado' : 'rejeitado', reviewed_at: new Date().toISOString(), reviewed_by: session.user.id })
+      .eq('id', s.id).eq('status', 'pendente').eq('updated_at', s.updated_at).select('id').single();
+    setMsg(error
+      ? { tipo: 'erro', texto: 'Não foi possível revisar. Confira se o pedido mudou e tente novamente.' }
+      : { tipo: 'ok', texto: aprovar ? `${s.full_name} aprovado e já pode publicar.` : 'Solicitação rejeitada.' });
+    await carregar();
+    setOcupado(false);
   }
 
   async function removerProfessor(p: ProfessorAtual) {
-    if (!window.confirm(`Remover o acesso de professor de ${p.display_name}? Ele voltará a ser aluno.`)) return;
-    const { error: e1 } = await supabase.from('teacher_classes').delete().eq('teacher_id', p.id);
-    if (e1) {
-      setMsg({ tipo: 'erro', texto: 'Não foi possível remover os vínculos.' });
-      return;
-    }
-    const { error: e2 } = await supabase.from('profiles').update({ role: 'student' }).eq('id', p.id);
-    if (e2) setMsg({ tipo: 'erro', texto: 'Não foi possível alterar o acesso.' });
-    else setMsg({ tipo: 'ok', texto: 'Acesso de professor removido.' });
-    void carregar();
+    if (ocupado || !window.confirm(`Remover o acesso de professor de ${p.display_name} e os vínculos com as salas?`)) return;
+    setOcupado(true);
+    const { error } = await supabase.rpc('remover_acesso_docente', { p_user_id: p.id });
+    setMsg(error ? { tipo: 'erro', texto: 'Não foi possível remover o acesso.' }
+      : { tipo: 'ok', texto: 'Acesso de professor removido.' });
+    await carregar();
+    setOcupado(false);
   }
 
   const visiveis = (sols ?? []).filter((s) => (filtro === 'todos' ? true : s.status === filtro));
@@ -210,7 +186,7 @@ export default function ProfessoresAdmin() {
             <h2 id="t-sols" className="font-bold">
               Solicitações {pendentes > 0 && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-900">{pendentes} pendente(s)</span>}
             </h2>
-            <div className="flex gap-1 rounded-xl bg-slate-100 p-1 text-xs font-bold dark:bg-slate-800">
+            <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1 text-xs font-bold dark:bg-slate-800">
               {(['pendente', 'aprovado', 'rejeitado', 'todos'] as const).map((f) => (
                 <button key={f} type="button" onClick={() => setFiltro(f)} aria-pressed={filtro === f} className={`rounded-lg px-2.5 py-1.5 capitalize transition-all duration-200 ${filtro === f ? 'bg-white shadow dark:bg-slate-900' : 'text-slate-500'}`}>
                   {f === 'todos' ? 'Todas' : f + 's'}
@@ -228,16 +204,16 @@ export default function ProfessoresAdmin() {
                 <li key={s.id} className="rounded-xl border border-slate-200 p-3 slide-item dark:border-slate-700" style={{ '--atraso': `${Math.min(i, 7) * 45}ms` } as CSSProperties}>
                   <p className="font-bold">{s.full_name}</p>
                   <p className="text-xs text-slate-500">
-                    {s.subject} · {s.email_contact} · {s.years.sort().map((a) => `${a}º`).join(', ')} · {(s.class_ids ?? []).length} sala(s)
+                    {s.subject} · {s.email_contact} · {[...s.years].sort((a,b) => a-b).map((a) => `${a}º`).join(', ')} · {(s.class_ids ?? []).length} sala(s)
                   </p>
-                  <p className="mt-1 text-xs text-slate-400">Pedido em {new Date(s.created_at).toLocaleDateString('pt-BR')}</p>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Pedido em {formatDate(s.created_at)}</p>
                   <div className="mt-2 flex flex-wrap gap-2">
                     {s.status === 'pendente' && (
                       <>
-                        <button type="button" disabled={ocupado} onClick={() => void aprovar(s)} className="min-h-10 rounded-xl bg-emerald-600 px-3 py-1.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50">
+                        <button type="button" disabled={ocupado} onClick={() => void revisar(s, true)} className="min-h-10 rounded-xl bg-emerald-600 px-3 py-1.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50">
                           Aceitar
                         </button>
-                        <button type="button" disabled={ocupado} onClick={() => void rejeitar(s)} className="min-h-10 rounded-xl border border-slate-300 px-3 py-1.5 text-sm font-bold hover:bg-slate-50 dark:border-slate-600">
+                        <button type="button" disabled={ocupado} onClick={() => void revisar(s, false)} className="min-h-10 rounded-xl border border-slate-300 px-3 py-1.5 text-sm font-bold hover:bg-slate-50 dark:border-slate-600">
                           Rejeitar
                         </button>
                       </>
@@ -269,7 +245,7 @@ export default function ProfessoresAdmin() {
                       {p.email ? ` · ${p.email}` : ''}
                     </p>
                   </div>
-                  <button type="button" onClick={() => void removerProfessor(p)} className="min-h-10 rounded-xl border border-slate-300 px-3 py-1.5 text-sm font-bold hover:bg-slate-50 dark:border-slate-600">
+                  <button type="button" disabled={ocupado} onClick={() => void removerProfessor(p)} className="min-h-10 rounded-xl border border-slate-300 px-3 py-1.5 text-sm font-bold hover:bg-slate-50 dark:border-slate-600">
                     Remover acesso
                   </button>
                 </li>
@@ -300,7 +276,7 @@ export default function ProfessoresAdmin() {
             <fieldset>
               <legend className="mb-1 text-sm font-semibold">Anos</legend>
               <div className="grid grid-cols-4 gap-2">
-                {ANOS_FUND2.map((a) => (
+                {anosDisponiveis(turmas).map((a) => (
                   <button key={a} type="button" onClick={() => setFAnos((at) => (at.includes(a) ? at.filter((x) => x !== a) : [...at, a].sort()))} aria-pressed={fAnos.includes(a)} className={`min-h-11 rounded-xl font-bold ${fAnos.includes(a) ? 'bg-indigo-600 text-white' : 'border border-slate-300 dark:border-slate-600'}`}>
                     {a}º
                   </button>
@@ -317,6 +293,7 @@ export default function ProfessoresAdmin() {
                 ))}
               </div>
             </fieldset>
+            {msg?.tipo === 'erro' && <p role="alert" className="text-sm text-red-700 dark:text-red-200">{msg.texto}</p>}
             <div className="flex gap-2">
               <button type="submit" disabled={ocupado} className="min-h-11 flex-1 rounded-xl bg-indigo-600 px-4 py-2.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
                 Salvar alterações

@@ -1,8 +1,9 @@
+import ErroDados from '../components/ErroDados';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { supabase } from '../lib/supabase';
-import { ANOS_FUND2, anoLabel, letraDaTurma } from './Turmas';
+import SeletorTurma from '../components/SeletorTurma';
 
 const NICK_REGEX = /^[A-Za-z0-9_.]{3,20}$/;
 
@@ -33,9 +34,9 @@ export default function Onboarding() {
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   // Turma: alunos sem vínculo (ex.: contas Google) escolhem aqui.
+  const [falha, setFalha] = useState(false);
   const [vincs, setVincs] = useState<string[] | null>(null);
-  const [turmas, setTurmas] = useState<TurmaOpcao[]>([]);
-  const [ano, setAno] = useState('');
+  const [turmas, setTurmas] = useState<TurmaOpcao[] | null>(null);
   const [turmaId, setTurmaId] = useState('');
   const [erroTurma, setErroTurma] = useState<string | null>(null);
   const [salvandoTurma, setSalvandoTurma] = useState(false);
@@ -49,12 +50,13 @@ export default function Onboarding() {
     }
     let active = true;
     void (async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('class_memberships')
-        .select('class_id')
+        .select('class_id, classes!inner(active)').eq('classes.active', true)
         .eq('user_id', userId)
         .eq('membership_status', 'ativo');
-      if (active) setVincs((data ?? []).map((m) => m.class_id as string));
+      if (active && error) setFalha(true);
+      else if (active) setVincs((data ?? []).map((m) => m.class_id as string));
     })();
     return () => {
       active = false;
@@ -64,15 +66,18 @@ export default function Onboarding() {
   useEffect(() => {
     if (vincs === null || vincs.length > 0) return;
     let active = true;
-    void supabase.rpc('list_signup_classes').then(({ data, error }) => {
+    void supabase.rpc('turmas_disponiveis').then(({ data, error }) => {
       if (!active) return;
-      if (!error) setTurmas((data ?? []) as TurmaOpcao[]);
+      if (error) setFalha(true);
+      else setTurmas((data ?? []) as TurmaOpcao[]);
     });
     return () => {
       active = false;
     };
   }, [vincs]);
 
+  if (falha) return <ErroDados mensagem="Não foi possível carregar as turmas." />;
+  if (vincs === null) return <p role="status">Carregando turmas…</p>;
   const semTurma = vincs !== null && vincs.length === 0;
   if (profile && profile.profile_completed_at && !semTurma && vincs !== null) {
     return <Navigate to="/" replace />;
@@ -98,7 +103,7 @@ export default function Onboarding() {
       return;
     }
     await refreshProfile();
-    navigate('/', { replace: true });
+    if (!semTurma) navigate('/', { replace: true });
   }
 
   async function entrarNaTurma(e: FormEvent<HTMLFormElement>) {
@@ -109,18 +114,15 @@ export default function Onboarding() {
       return;
     }
     setSalvandoTurma(true);
-    const { error } = await supabase.rpc('escolher_minha_turma', { p_class_id: turmaId });
+    const { data, error } = await supabase.rpc('solicitar_turma', { p_class_id: turmaId });
     setSalvandoTurma(false);
     if (error) {
       setErroTurma(error.message.includes('Turma inválida') ? error.message : 'Não foi possível entrar na turma. Tente novamente.');
       return;
     }
-    setVincs([turmaId]);
+    if (data === 'pendente') navigate('/turmas', { replace: true });
+    else setVincs([turmaId]);
   }
-
-  const turmasDoAno = turmas.filter((t) => String(t.school_year) === ano);
-  const idPorLetra = new Map(turmasDoAno.map((t) => [letraDaTurma(t.name), t.id]));
-  const letraSel = (turmasDoAno.find((t) => t.id === turmaId)?.name ?? '').length ? letraDaTurma(turmasDoAno.find((t) => t.id === turmaId)!.name) : '';
 
   return (
     <section aria-labelledby="titulo-onboarding" className="mx-auto max-w-md space-y-6">
@@ -129,7 +131,7 @@ export default function Onboarding() {
           Bem-vindo ao As Aulas
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Antes de continuar, escolha seu nick e o nome que aparece para seus colegas. Você poderá alterar depois em Configurações.
+          {precisaOnboarding(profile) ? 'Escolha seu nick e o nome que aparece para seus colegas. Você poderá alterar depois em Configurações.' : 'Escolha sua turma para começar.'}
         </p>
       </div>
 
@@ -181,7 +183,7 @@ export default function Onboarding() {
         </form>
       )}
 
-      {semTurma && (
+      {semTurma && !precisaOnboarding(profile) && (
         <form
           onSubmit={entrarNaTurma}
           className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
@@ -193,25 +195,7 @@ export default function Onboarding() {
               Você só vê lições, provas, avisos e horários da sua turma.
             </p>
           </div>
-          <div className="space-y-4">
-            <div>
-              <p className="text-sm font-medium">1. Escolha o ano</p>
-              <div className="mt-2 grid grid-cols-4 gap-2" role="group" aria-label="Escolha o ano">
-                {ANOS_FUND2.map((a) => (
-                  <button key={a} type="button" onClick={() => { setAno(String(a)); setTurmaId(''); }} aria-pressed={ano === String(a)} className={ano === String(a) ? 'rounded-xl bg-indigo-700 px-2 py-3 font-semibold text-white' : 'rounded-xl border border-slate-300 px-2 py-3 font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800'}>{a}º<span className="block text-xs font-normal opacity-80">{anoLabel(a)}</span></button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <p className="text-sm font-medium">2. Escolha a sala</p>
-              {!ano ? (<p className="mt-2 text-sm text-slate-500">Escolha o ano para ver A, B, C e D.</p>) : (
-              <div className="mt-2 grid grid-cols-4 gap-2" role="group" aria-label="Escolha a sala">
-                {['A','B','C','D'].map((letra) => { const id = idPorLetra.get(letra); return (<button key={letra} type="button" disabled={!id} onClick={() => id && setTurmaId(id)} aria-pressed={letraSel === letra} className={letraSel === letra ? 'rounded-xl bg-indigo-700 px-2 py-3 text-lg font-bold text-white' : 'rounded-xl border border-slate-300 px-2 py-3 text-lg font-bold hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800'}>{letra}</button>); })}
-              </div>
-              )}
-            </div>
-            {ano && turmaId && (<p className="text-sm text-slate-600 dark:text-slate-400">Selecionado: <strong>{turmasDoAno.find((t) => t.id === turmaId)?.name}</strong></p>)}
-          </div>
+          <SeletorTurma turmas={turmas} id={turmaId} selecionar={setTurmaId} />
 
           {erroTurma && (
             <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">

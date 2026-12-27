@@ -1,3 +1,6 @@
+import { destinoNotificacao } from '../lib/links';
+import { todasPaginas } from '../lib/paginacao';
+import ErroDados from '../components/ErroDados';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
@@ -10,6 +13,8 @@ type Notificacao = {
   title: string;
   message: string;
   link_path: string;
+  announcement_id: string | null;
+  event_id: string | null;
   created_at: string;
 };
 
@@ -42,11 +47,12 @@ export function tipoHabilitado(kind: string, prefs: PreferenciasNotificacao): bo
 }
 
 async function carregarPreferencias(userId: string): Promise<PreferenciasNotificacao> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('profiles')
     .select('notif_avisos, notif_atividades, notif_eventos')
     .eq('id', userId)
     .maybeSingle();
+  if (error) throw error;
   const linha = data as Partial<PreferenciasNotificacao> | null;
   return {
     notif_avisos: linha?.notif_avisos ?? true,
@@ -55,18 +61,33 @@ async function carregarPreferencias(userId: string): Promise<PreferenciasNotific
   };
 }
 
-/** Quantidade de notificações habilitadas nas preferências que o usuário ainda não marcou como lidas. */
-export async function loadUnreadCount(userId: string): Promise<number> {
-  const [notif, reads, prefs] = await Promise.all([
-    supabase.from('notifications').select('id, kind'),
-    supabase.from('notification_reads').select('notification_id').eq('user_id', userId),
+async function listarNotificacoes(userId: string, resumo: boolean) {
+  const [notificacoes, leituras, prefs] = await Promise.all([
+    todasPaginas((inicio, fim) => supabase.from('notifications')
+      .select(resumo ? 'id, kind' : 'id, kind, title, message, link_path, announcement_id, event_id, created_at', { count: 'exact' })
+      .order('created_at', { ascending: false }).order('id').range(inicio, fim)),
+    todasPaginas((inicio, fim) => supabase.from('notification_reads')
+      .select('notification_id', { count: 'exact' }).eq('user_id', userId)
+      .order('notification_id').range(inicio, fim)),
     carregarPreferencias(userId),
   ]);
-  if (notif.error || reads.error) return 0;
-  const lidas = new Set((reads.data ?? []).map((r) => r.notification_id as string));
-  return (notif.data ?? []).filter(
-    (n) => tipoHabilitado(n.kind as string, prefs) && !lidas.has(n.id as string),
-  ).length;
+  return {
+    itens: (notificacoes as unknown as Notificacao[]).filter((n) => tipoHabilitado(n.kind, prefs)),
+    lidas: new Set<string>(leituras.map((r) => r.notification_id)),
+  };
+}
+
+export async function loadUnreadCount(userId: string): Promise<number> {
+  try {
+    const { data, error } = await supabase.rpc('total_notificacoes_nao_lidas');
+    if (!error && typeof data === 'number') return data;
+    // Compatibilidade com uma instância que ainda não atualizou o cache de funções.
+    if (error?.code !== 'PGRST202') return 0;
+    const { itens, lidas } = await listarNotificacoes(userId, true);
+    return itens.filter((n) => !lidas.has(n.id)).length;
+  } catch {
+    return 0;
+  }
 }
 
 export default function Notificacoes() {
@@ -76,25 +97,18 @@ export default function Notificacoes() {
   const [lidas, setLidas] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
+  const [limite, setLimite] = useState(30);
+  const [salvando, setSalvando] = useState(false);
   const carregar = useCallback(async () => {
     if (!userId) return;
-    const [notif, reads, prefs] = await Promise.all([
-      supabase
-        .from('notifications')
-        .select('id, kind, title, message, link_path, created_at')
-        .order('created_at', { ascending: false })
-        .limit(100),
-      supabase.from('notification_reads').select('notification_id').eq('user_id', userId),
-      carregarPreferencias(userId),
-    ]);
-    if (notif.error || reads.error) {
-      setError('Não foi possível carregar as notificações. Verifique sua conexão e tente novamente.');
-      setItens([]);
-      return;
-    }
     setError(null);
-    setItens(((notif.data ?? []) as Notificacao[]).filter((n) => tipoHabilitado(n.kind, prefs)));
-    setLidas(new Set((reads.data ?? []).map((r) => r.notification_id as string)));
+    try {
+      const dados = await listarNotificacoes(userId, false);
+      setItens(dados.itens);
+      setLidas(dados.lidas);
+    } catch {
+      setError('Não foi possível carregar as notificações. Verifique sua conexão.');
+    }
   }, [userId]);
 
   useEffect(() => {
@@ -102,18 +116,23 @@ export default function Notificacoes() {
   }, [carregar]);
 
   async function marcarComoLidas(ids: string[]) {
-    if (!userId || ids.length === 0) return;
+    if (!userId || !ids.length || salvando) return;
+    setSalvando(true);
+    setError(null);
     const { error: err } = await supabase.from('notification_reads').upsert(
       ids.map((notification_id) => ({ notification_id, user_id: userId })),
       { onConflict: 'notification_id,user_id', ignoreDuplicates: true },
     );
+    setSalvando(false);
     if (err) {
       setError('Não foi possível marcar como lida. Tente novamente.');
       return;
     }
+    window.dispatchEvent(new Event('notificacoes-atualizadas'));
     setLidas((prev) => new Set([...prev, ...ids]));
   }
 
+  if (itens === null && error) return <ErroDados mensagem={error} tentar={carregar} />;
   if (itens === null) {
     return (
       <div className="space-y-3" role="status" aria-label="Carregando notificações">
@@ -140,6 +159,7 @@ export default function Notificacoes() {
         {naoLidas.length > 0 && (
           <button
             type="button"
+            disabled={salvando}
             onClick={() => void marcarComoLidas(naoLidas.map((n) => n.id))}
             className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600 dark:border-slate-700 dark:hover:bg-slate-800"
           >
@@ -160,7 +180,7 @@ export default function Notificacoes() {
         </div>
       ) : (
         <ul className="space-y-3">
-          {itens.map((n) => {
+          {itens.slice(0, limite).map((n) => {
             const lida = lidas.has(n.id);
             return (
               <li
@@ -184,16 +204,16 @@ export default function Notificacoes() {
                 <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">{n.message}</p>
                 <div className="mt-3 flex flex-wrap gap-3 text-sm">
                   <Link
-                    to={n.link_path}
-                    onClick={() => void marcarComoLidas([n.id])}
+                    to={destinoNotificacao(n)}
+                    onClick={() => !lida && void marcarComoLidas([n.id])}
                     className="font-medium text-indigo-800 hover:underline dark:text-indigo-300"
                   >
-                    Abrir
+                    Abrir<span className="sr-only"> {n.title}</span>
                   </Link>
                   {!lida && (
                     <button
                       type="button"
-                      onClick={() => void marcarComoLidas([n.id])}
+                      onClick={() => !lida && void marcarComoLidas([n.id])}
                       className="font-medium text-slate-600 hover:underline dark:text-slate-400"
                     >
                       Marcar como lida<span className="sr-only">: {n.title}</span>
@@ -205,6 +225,7 @@ export default function Notificacoes() {
           })}
         </ul>
       )}
+      {limite < itens.length && <button type="button" className="min-h-11 font-medium underline" onClick={() => setLimite(limite + 30)}>Ver mais notificações</button>}
     </section>
   );
 }

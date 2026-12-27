@@ -1,3 +1,9 @@
+import ListaEmPartes from '../components/ListaEmPartes';
+import { useFiltros } from '../lib/useFiltros';
+import LinkAtividade from '../components/LinkAtividade';
+import { useAgora } from '../lib/useAgora';
+import FiltroAno from '../components/FiltroAno';
+import ErroDados from '../components/ErroDados';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTurmaPrincipal } from '../lib/useTurmaPrincipal';
@@ -5,6 +11,7 @@ import AutorConteudo from '../components/AutorConteudo';
 import ProfessorResponsavel from '../components/ProfessorResponsavel';
 import {
   addDays,
+  noAno,
   dayKey,
   diffDays,
   formatDateTime,
@@ -25,15 +32,25 @@ const PERIODOS: { value: Periodo; label: string }[] = [
 export default function Provas() {
   const [items, setItems] = useState<AssignmentRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [turma, setTurma] = useState('');
-  const { principalId, principal } = useTurmaPrincipal();
-  const [disciplina, setDisciplina] = useState('');
-  const [periodo, setPeriodo] = useState<Periodo>('futuras');
+  const { parametros, alterar, limpar } = useFiltros();
+  const { principalId, principal, minhasTurmas, carregando, erro: erroTurma } = useTurmaPrincipal();
+  const turma = parametros.get('turma') ?? principalId ?? '';
+  const disciplina = parametros.get('disciplina') ?? '';
+  const agora = useAgora();
+  const ano = parametros.get('ano') ?? '';
+  const anoAtual = dayKey(new Date(agora)).slice(0, 4);
+  const periodo =
+    PERIODOS.find((p) => p.value === parametros.get('periodo'))?.value ??
+    (ano && ano < anoAtual ? 'historico' : 'futuras');
 
-  useEffect(() => {
-    if (principalId && !turma) setTurma(principalId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [principalId]);
+  function mudarAno(valor: string) {
+    const novos = Object.fromEntries(parametros);
+    novos.ano = valor;
+    if (valor && valor < anoAtual && periodo !== 'todas') novos.periodo = 'historico';
+    if (valor && valor > anoAtual && periodo !== 'todas') novos.periodo = 'futuras';
+    if (ano && ano < anoAtual && (!valor || valor === anoAtual) && periodo === 'historico') novos.periodo = 'futuras';
+    limpar(novos);
+  }
 
   useEffect(() => {
     loadAssignments('prova')
@@ -44,18 +61,35 @@ export default function Provas() {
       });
   }, []);
 
-  const turmas = useMemo(() => uniq(items ?? [], (i) => i.class_id, (i) => i.classes?.name), [items]);
-  const disciplinas = useMemo(() => uniq(items ?? [], (i) => i.subject_id, (i) => i.subjects?.name), [items]);
+  const turmas = useMemo(() => {
+    const mapa = new Map(
+      uniq(
+        items ?? [],
+        (i) => i.class_id,
+        (i) => i.classes?.name,
+      ),
+    );
+    for (const t of minhasTurmas ?? []) mapa.set(t.class_id, t.name);
+    return [...mapa.entries()];
+  }, [items, minhasTurmas]);
+  const disciplinas = useMemo(
+    () =>
+      uniq(
+        items ?? [],
+        (i) => i.subject_id,
+        (i) => i.subjects?.name,
+      ),
+    [items],
+  );
 
   const filtradas = useMemo(() => {
-    const hoje = dayKey(new Date());
+    const hoje = dayKey(new Date(agora));
     const semanaIni = semanaInicio(hoje);
     const semanaFim = addDays(semanaIni, 6);
     const mesPrefixo = hoje.slice(0, 7);
-    const agora = Date.now();
 
     return (items ?? [])
-      .filter((i) => !turma || i.class_id === turma)
+      .filter((i) => noAno(i, ano) && (!turma || i.class_id === turma))
       .filter((i) => !disciplina || i.subject_id === disciplina)
       .filter((i) => {
         const dia = dayKey(i.due_at);
@@ -73,19 +107,13 @@ export default function Provas() {
             return true;
         }
       })
-      .sort((a, b) =>
-        periodo === 'historico' ? b.due_at.localeCompare(a.due_at) : a.due_at.localeCompare(b.due_at),
-      );
-  }, [items, turma, disciplina, periodo]);
+      .sort((a, b) => (periodo === 'historico' ? -1 : 1) * (Date.parse(a.due_at) - Date.parse(b.due_at)));
+  }, [items, turma, disciplina, periodo, ano, agora]);
 
-  const proxima = useMemo(() => {
-    const agora = Date.now();
-    return (items ?? [])
-      .filter((i) => new Date(i.due_at).getTime() >= agora)
-      .sort((a, b) => a.due_at.localeCompare(b.due_at))[0];
-  }, [items]);
+  const proxima = filtradas.find((i) => Date.parse(i.due_at) >= agora);
 
-  if (items === null) {
+  if (erroTurma || error) return <ErroDados mensagem={erroTurma || error!} />;
+  if (carregando || items === null) {
     return (
       <div className="space-y-3" role="status" aria-label="Carregando provas">
         {[0, 1, 2].map((i) => (
@@ -103,30 +131,28 @@ export default function Provas() {
         </h1>
       </div>
 
-      {error && (
-        <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
-          {error}
-        </p>
+      {periodo !== 'historico' && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          {proxima ? (
+            <>
+              <p className="text-sm text-slate-600 dark:text-slate-400">Próxima prova</p>
+              <LinkAtividade to={`/provas/${proxima.id}`} className="mt-1 block text-lg font-semibold hover:underline">
+                {proxima.title}
+              </LinkAtividade>
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                {proxima.subjects?.name} · {proxima.classes?.name} · {formatDateTime(proxima.due_at)}
+              </p>
+              <p className="mt-3 text-3xl font-bold text-indigo-800 dark:text-indigo-300">
+                {contagem(diffDays(dayKey(new Date()), dayKey(proxima.due_at)))}
+              </p>
+            </>
+          ) : (
+            <p className="font-medium">Nenhuma prova próxima com esses filtros.</p>
+          )}
+        </div>
       )}
 
-      <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        {proxima ? (
-          <>
-            <p className="text-sm text-slate-600 dark:text-slate-400">Próxima prova</p>
-            <p className="mt-1 text-lg font-semibold">{proxima.title}</p>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              {proxima.subjects?.name} · {proxima.classes?.name} · {formatDateTime(proxima.due_at)}
-            </p>
-            <p className="mt-3 text-3xl font-bold text-indigo-800 dark:text-indigo-300">
-              {contagem(diffDays(dayKey(new Date()), dayKey(proxima.due_at)))}
-            </p>
-          </>
-        ) : (
-          <p className="font-medium">Nenhuma prova próxima.</p>
-        )}
-      </div>
-
-      {principal && (
+      {principal && turma === principalId && (
         <p className="text-sm text-slate-600 dark:text-slate-400" role="status">
           Mostrando a turma principal <strong>{principal.name}</strong>. Para ver outra, troque o filtro ou{' '}
           <Link to="/turmas" className="font-medium text-indigo-800 hover:underline dark:text-indigo-300">
@@ -136,10 +162,15 @@ export default function Provas() {
         </p>
       )}
 
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap items-end gap-3">
+        <FiltroAno itens={items} ano={ano} onChange={mudarAno} />
         <label className="text-sm">
-          <span className="sr-only">Filtrar por turma</span>
-          <select value={turma} onChange={(e) => setTurma(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
+          <span className="mb-1 block font-medium">Filtrar por turma</span>
+          <select
+            value={turma}
+            onChange={(e) => alterar('turma', e.target.value)}
+            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+          >
             <option value="">Todas as minhas turmas</option>
             {turmas.map(([id, nome]) => (
               <option key={id} value={id}>
@@ -149,8 +180,12 @@ export default function Provas() {
           </select>
         </label>
         <label className="text-sm">
-          <span className="sr-only">Filtrar por disciplina</span>
-          <select value={disciplina} onChange={(e) => setDisciplina(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
+          <span className="mb-1 block font-medium">Filtrar por disciplina</span>
+          <select
+            value={disciplina}
+            onChange={(e) => alterar('disciplina', e.target.value)}
+            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+          >
             <option value="">Todas as disciplinas</option>
             {disciplinas.map(([id, nome]) => (
               <option key={id} value={id}>
@@ -160,8 +195,12 @@ export default function Provas() {
           </select>
         </label>
         <label className="text-sm">
-          <span className="sr-only">Filtrar por período</span>
-          <select value={periodo} onChange={(e) => setPeriodo(e.target.value as Periodo)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
+          <span className="mb-1 block font-medium">Filtrar por período</span>
+          <select
+            value={periodo}
+            onChange={(e) => alterar('periodo', e.target.value)}
+            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+          >
             {PERIODOS.map((p) => (
               <option key={p.value} value={p.value}>
                 {p.label}
@@ -174,24 +213,38 @@ export default function Provas() {
       {filtradas.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 p-10 text-center dark:border-slate-700">
           <p className="font-medium">Nenhuma prova neste período.</p>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">As avaliações publicadas para sua turma aparecerão aqui.</p>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            <button type="button" className="min-h-11 underline" onClick={() => limpar({ periodo: 'todas' })}>
+              Ver todas as provas da turma principal
+            </button>
+          </p>
         </div>
       ) : (
-        <ul className="space-y-3">
-          {filtradas.map((p) => (
-            <li key={p.id} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <Link to={`/provas/${p.id}`} className="font-semibold text-indigo-800 hover:underline dark:text-indigo-300">
+        <ListaEmPartes itens={filtradas} nome="provas" className="space-y-3">
+          {(p) => (
+            <li
+              key={p.id}
+              className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+            >
+              <LinkAtividade
+                to={`/provas/${p.id}`}
+                className="font-semibold text-indigo-800 hover:underline dark:text-indigo-300"
+              >
                 {p.title}
-              </Link>
+              </LinkAtividade>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                <span className="inline-block size-2.5 rounded-full align-middle" style={{ backgroundColor: p.subjects?.color }} aria-hidden="true" />{' '}
+                <span
+                  className="inline-block size-2.5 rounded-full align-middle"
+                  style={{ backgroundColor: p.subjects?.color }}
+                  aria-hidden="true"
+                />{' '}
                 {p.subjects?.name} · {p.classes?.name} · {formatDateTime(p.due_at)}
               </p>
               <ProfessorResponsavel nome={p.professor} className="mt-2" />
               <AutorConteudo autor={p.autor} className="mt-0.5" />
             </li>
-          ))}
-        </ul>
+          )}
+        </ListaEmPartes>
       )}
     </section>
   );

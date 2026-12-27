@@ -13,6 +13,8 @@ export function useTurmaPrincipal() {
   const { session } = useAuth();
   const userId = session?.user.id;
   const [minhasTurmas, setMinhasTurmas] = useState<MinhaTurma[] | null>(null);
+  const [pendentes, setPendentes] = useState<string[]>([]);
+  const [removidas, setRemovidas] = useState<string[]>([]);
   const [principalId, setPrincipalId] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
@@ -20,6 +22,8 @@ export function useTurmaPrincipal() {
   const recarregar = useCallback(async () => {
     if (!userId) {
       setMinhasTurmas(null);
+      setPendentes([]);
+      setRemovidas([]);
       setPrincipalId(null);
       setCarregando(false);
       return;
@@ -29,28 +33,26 @@ export function useTurmaPrincipal() {
     const [memRes, prefRes] = await Promise.all([
       supabase
         .from('class_memberships')
-        .select('class_id, classes(id, name, school_year, shift)')
+        .select('class_id, membership_status, classes(id, name, school_year, shift, active)')
         .eq('user_id', userId)
-        .eq('membership_status', 'ativo'),
+        .order('created_at', { ascending: false }).order('class_id'),
       supabase.from('user_preferences').select('preferred_class_id').eq('user_id', userId).maybeSingle(),
     ]);
-    if (memRes.error) {
+    if (memRes.error || prefRes.error) {
+      setPrincipalId(null);
       setErro('Não foi possível carregar suas turmas.');
       setMinhasTurmas([]);
       setCarregando(false);
       return;
     }
-    const lista = ((memRes.data ?? []) as { class_id: string; classes: { name: string; school_year: number; shift: string | null } | { name: string; school_year: number; shift: string | null }[] | null }[]).map(
-      (m) => {
-        const rel = Array.isArray(m.classes) ? m.classes[0] : m.classes;
-        return {
-          class_id: m.class_id,
-          name: rel?.name ?? 'Minha turma',
-          school_year: rel?.school_year ?? 0,
-          shift: rel?.shift ?? null,
-        };
-      },
-    );
+    const vinculos = memRes.data;
+    setPendentes(vinculos.filter(m => m.membership_status === 'pendente').map(m => m.class_id));
+    setRemovidas(vinculos.filter(m => m.membership_status === 'removido').map(m => m.class_id));
+    const lista = vinculos.flatMap(m => {
+      const sala = Array.isArray(m.classes) ? m.classes[0] : m.classes;
+      if (m.membership_status !== 'ativo' || !sala?.active) return [];
+      return [{ class_id: m.class_id, name: sala.name, school_year: sala.school_year, shift: sala.shift }];
+    });
     setMinhasTurmas(lista);
     const pref = prefRes.data?.preferred_class_id as string | undefined;
     setPrincipalId(pref && lista.some((t) => t.class_id === pref) ? pref : (lista[0]?.class_id ?? null));
@@ -83,15 +85,18 @@ export function useTurmaPrincipal() {
     return null;
   }
 
-  async function entrarEAtivar(turmaId: string): Promise<string | null> {
-    const { error } = await supabase.rpc('escolher_minha_turma', { p_class_id: turmaId });
-    if (error) return 'Não foi possível entrar na turma. Tente novamente.';
+  async function entrarEAtivar(turmaId: string) {
+    const { data, error } = await supabase.rpc('solicitar_turma', { p_class_id: turmaId });
+    if (error) return {
+      erro: error.code === '42501' ? 'Vínculo indisponível. Consulte a direção.' : 'Não foi possível entrar na turma. Tente novamente.',
+      pendente: false,
+    };
     await recarregar();
-    // Quem entra numa turma nova já passa a ver o site inteiro nela.
-    return definirPrincipal(turmaId);
+    if (data === 'ativo') window.dispatchEvent(new CustomEvent('turma-principal-mudou', { detail: turmaId }));
+    return { erro: null, pendente: data === 'pendente' };
   }
 
   const principal = minhasTurmas?.find((t) => t.class_id === principalId) ?? null;
 
-  return { minhasTurmas, principalId, principal, carregando, erro, recarregar, definirPrincipal, entrarEAtivar };
+  return { minhasTurmas, pendentes, removidas, principalId, principal, carregando, erro, recarregar, definirPrincipal, entrarEAtivar };
 }

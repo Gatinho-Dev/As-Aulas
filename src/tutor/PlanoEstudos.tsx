@@ -1,3 +1,4 @@
+import { formatDate } from '../lib/datas';
 import { useEffect, useState, type FormEvent } from 'react';
 import { CalendarDays, ChevronLeft, Trash2 } from 'lucide-react';
 import {
@@ -14,11 +15,6 @@ const NIVEIS = ['fácil', 'médio', 'difícil'];
 
 const campo =
   'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950';
-
-function dataCurta(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('pt-BR');
-}
 
 export default function PlanoEstudos({ abrirId }: { abrirId?: string | null }) {
   const [planos, setPlanos] = useState<PlanoSalvo[]>([]);
@@ -112,7 +108,7 @@ export default function PlanoEstudos({ abrirId }: { abrirId?: string | null }) {
             <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">{selecionado.titulo}</h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
               {selecionado.materia || 'Sem matéria'}
-              {selecionado.objetivo ? ` · ${selecionado.objetivo}` : ''} · {dataCurta(selecionado.created_at)}
+              {selecionado.objetivo ? ` · ${selecionado.objetivo}` : ''} · {formatDate(selecionado.created_at)}
             </p>
           </div>
           <button
@@ -222,7 +218,7 @@ export default function PlanoEstudos({ abrirId }: { abrirId?: string | null }) {
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-slate-900 dark:text-slate-100">{plano.titulo}</p>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {plano.materia || 'Sem matéria'} · {plano.dados.semanas.length} semanas · {dataCurta(plano.created_at)}
+                    {plano.materia || 'Sem matéria'} · {plano.dados.semanas.length} semanas · {formatDate(plano.created_at)}
                   </p>
                 </div>
                 <button

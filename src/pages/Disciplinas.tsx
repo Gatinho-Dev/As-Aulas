@@ -1,3 +1,4 @@
+import ErroDados from '../components/ErroDados';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
@@ -15,8 +16,9 @@ type Vinculo = {
 export default function Disciplinas() {
   const [vinculos, setVinculos] = useState<Vinculo[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [turmaFiltro, setTurmaFiltro] = useState('');
-  const { principalId, principal } = useTurmaPrincipal();
+  const [escolhaTurma, setTurmaFiltro] = useState<string | null>(null);
+  const { principalId, principal, minhasTurmas, carregando, erro: erroTurma } = useTurmaPrincipal();
+  const turmaFiltro = escolhaTurma ?? principalId ?? '';
 
   useEffect(() => {
     void (async () => {
@@ -32,24 +34,22 @@ export default function Disciplinas() {
     })();
   }, []);
 
-  useEffect(() => {
-    if (principalId && !turmaFiltro) setTurmaFiltro(principalId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [principalId]);
-
   const turmas = useMemo(() => {
     const mapa = new Map<string, string>();
+    for (const t of minhasTurmas ?? []) mapa.set(t.class_id, t.name);
     for (const v of vinculos ?? []) {
       if (v.classes) mapa.set(v.class_id, `${v.classes.name} (${anoLabel(v.classes.school_year)})`);
     }
     return [...mapa.entries()].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
-  }, [vinculos]);
+  }, [minhasTurmas, vinculos]);
 
   const visiveis = useMemo(
     () => (vinculos ?? []).filter((v) => !turmaFiltro || v.class_id === turmaFiltro),
     [vinculos, turmaFiltro],
   );
 
+  if (erroTurma || erro) return <ErroDados mensagem={erroTurma || erro!} />;
+  if (carregando) return <p role="status">Carregando turmas…</p>;
   return (
     <section aria-labelledby="titulo-disciplinas" className="space-y-6">
       <div>
@@ -66,12 +66,6 @@ export default function Disciplinas() {
           </p>
         )}
       </div>
-
-      {erro && (
-        <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
-          {erro}
-        </p>
-      )}
 
       <div className="max-w-xs">
         <label htmlFor="filtro-turma-disc" className="mb-1 block text-sm font-medium">

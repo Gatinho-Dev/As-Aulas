@@ -1,3 +1,4 @@
+import { linkAviso } from '../lib/links';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
@@ -32,25 +33,28 @@ export default function Busca() {
 
   useEffect(() => {
     if (termo.length < 2) {
+      setCarregando(false);
       setResultados(VAZIO);
       setErro(null);
       return;
     }
     let ativo = true;
     setCarregando(true);
+    const agora = new Date().toISOString();
     const padrao = `%${termo}%`;
     Promise.all([
       supabase
         .from('assignments')
         .select('id, type, title, due_at, classes(name)')
-        .eq('status', 'publicada')
+        .eq('status', 'publicada').lte('published_at', agora)
         .ilike('title', padrao)
-        .order('due_at', { ascending: true })
+        .order('due_at', { ascending: false })
         .limit(20),
       supabase
         .from('announcements')
         .select('id, title, published_at')
-        .eq('status', 'publicado')
+        .eq('status', 'publicado').lte('published_at', agora)
+        .or('expires_at.is.null,expires_at.gt.' + agora)
         .ilike('title', padrao)
         .order('published_at', { ascending: false })
         .limit(20),
@@ -125,7 +129,7 @@ export default function Busca() {
         <Grupo titulo="Avisos">
           {resultados.avisos.map((av) => (
             <li key={av.id}>
-              <Link to="/avisos" className="block rounded-lg border border-slate-200 bg-white p-3 hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-900">
+              <Link to={linkAviso(av.id)} className="block rounded-lg border border-slate-200 bg-white p-3 hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-900">
                 <span className="text-sm font-medium">{av.title}</span>
                 {av.published_at && (
                   <span className="block text-xs text-slate-600 dark:text-slate-400">publicado em {formatDate(av.published_at)}</span>

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
-import { useAuth } from '../auth/AuthContext';
+import { useTurmaPrincipal } from '../lib/useTurmaPrincipal';
+import { gradeValida } from '../lib/grade';
+import { useAgora } from '../lib/useAgora';
 import CarregandoIA from '../components/CarregandoIA';
 import { DIAS, MATERIAS, type Aula, type Linha } from '../data/horario6D';
 import { TZ } from './assignmentUtils';
@@ -15,27 +17,6 @@ function diaAtual(): number {
   return i;
 }
 
-/** Valida a grade vinda do banco antes de renderizar. */
-function gradeValida(valor: unknown): valor is Linha[] {
-  if (!Array.isArray(valor) || valor.length === 0) return false;
-  return valor.every((item) => {
-    if (typeof item !== 'object' || item === null) return false;
-    const linha = item as { tipo?: unknown; horario?: unknown; dias?: unknown };
-    if (typeof linha.horario !== 'string') return false;
-    if (linha.tipo === 'intervalo') return true;
-    if (linha.tipo !== 'aula') return false;
-    if (!Array.isArray(linha.dias) || linha.dias.length !== DIAS.length) return false;
-    return linha.dias.every(
-      (d) =>
-        typeof d === 'object' &&
-        d !== null &&
-        typeof (d as { materia?: unknown }).materia === 'string' &&
-        (d as { materia: string }).materia in MATERIAS &&
-        typeof (d as { professor?: unknown }).professor === 'string',
-    );
-  });
-}
-
 type TurmaResumo = { id: string; name: string };
 
 type Estado =
@@ -46,10 +27,10 @@ type Estado =
   | { fase: 'ok'; turma: TurmaResumo; grade: Linha[] };
 
 function Cartao({ aula }: { aula: Aula }) {
-  const materia = MATERIAS[aula.materia];
+  const materia = Object.hasOwn(MATERIAS, aula.materia) ? MATERIAS[aula.materia as keyof typeof MATERIAS] : null;
   return (
-    <div className={`flex h-full min-h-[4.5rem] flex-col justify-center rounded-2xl px-3 py-2 shadow-sm ${materia.cor}`}>
-      <span className="text-sm font-bold leading-tight">{aula.materia}</span>
+    <div className={`flex h-full min-h-[4.5rem] flex-col justify-center rounded-2xl px-3 py-2 shadow-sm ${materia?.cor ?? 'bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-100'}`}>
+      <span title={materia?.nome} className="text-sm font-bold leading-tight">{aula.materia}</span>
       <span className="text-xs leading-snug opacity-80">{aula.professor}</span>
     </div>
   );
@@ -64,41 +45,23 @@ function CartaoIntervalo() {
 }
 
 export default function Horario() {
-  const { session } = useAuth();
-  const userId = session?.user.id;
-  const [dia, setDia] = useState(() => Math.max(0, diaAtual()));
+  const { principal, carregando, erro } = useTurmaPrincipal();
+  useAgora();
   const hoje = diaAtual();
+  const [selecao, setDia] = useState<number | null>(null);
+  const dia = selecao ?? Math.max(0, hoje);
   const [estado, setEstado] = useState<Estado>({ fase: 'carregando' });
 
   useEffect(() => {
-    if (!userId) return;
+    if (carregando) return;
+    if (erro || !principal) {
+      setEstado({ fase: erro ? 'erro' : 'sem-turma' });
+      return;
+    }
     let active = true;
+    setEstado({ fase: 'carregando' });
+    const turma = { id: principal.class_id, name: principal.name };
     void (async () => {
-      const [memRes, prefRes] = await Promise.all([
-        supabase
-          .from('class_memberships')
-          .select('class_id, classes(id, name)')
-          .eq('user_id', userId)
-          .eq('membership_status', 'ativo'),
-        supabase.from('user_preferences').select('preferred_class_id').eq('user_id', userId).maybeSingle(),
-      ]);
-      if (!active) return;
-      if (memRes.error || prefRes.error) {
-        setEstado({ fase: 'erro' });
-        return;
-      }
-      const vincs = (memRes.data ?? []) as { class_id: string; classes: TurmaResumo | TurmaResumo[] | null }[];
-      if (vincs.length === 0) {
-        setEstado({ fase: 'sem-turma' });
-        return;
-      }
-      const preferida = prefRes.data?.preferred_class_id as string | undefined;
-      const escolhido = vincs.find((v) => v.class_id === preferida) ?? vincs[0];
-      const relacao = escolhido.classes;
-      const turma = (Array.isArray(relacao) ? relacao[0] : relacao) ?? {
-        id: escolhido.class_id,
-        name: 'Sua turma',
-      };
       const { data: agenda, error: agendaErro } = await supabase
         .from('class_schedules')
         .select('grade')
@@ -110,7 +73,7 @@ export default function Horario() {
         return;
       }
       if (!gradeValida(agenda?.grade)) {
-        setEstado({ fase: 'sem-grade', turma });
+        setEstado(agenda ? { fase: 'erro' } : { fase: 'sem-grade', turma });
         return;
       }
       setEstado({ fase: 'ok', turma, grade: agenda.grade });
@@ -118,7 +81,7 @@ export default function Horario() {
     return () => {
       active = false;
     };
-  }, [userId]);
+  }, [principal, carregando, erro]);
 
   if (estado.fase === 'carregando') {
     return (
@@ -154,7 +117,7 @@ export default function Horario() {
           <p className="font-medium">Você ainda não está em nenhuma turma.</p>
           <p className="mt-1 text-sm text-slate-500">Escolha a sua turma para ver a grade horária dela.</p>
           <Link
-            to="/bem-vindo"
+            to="/turmas"
             className="mt-4 inline-block rounded-lg bg-indigo-700 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-800"
           >
             Escolher minha turma

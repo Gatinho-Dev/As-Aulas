@@ -1,4 +1,5 @@
-import { useEffect, useState, type ComponentType, type FormEvent } from 'react';
+import { nestaAba } from '../lib/armazenamento';
+import { lazy, Suspense, useEffect, useState, type ComponentType, type FormEvent } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Bell, BookOpen, CalendarDays, CircleHelp, Clock, ClipboardCheck, GraduationCap, Trophy, TrendingUp, FolderKanban, LayoutDashboard, Library, LogOut, Megaphone, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, Settings, SlidersHorizontal, Sun, Users } from 'lucide-react';
 import { ThinkingOrb } from 'thinking-orbs';
@@ -7,10 +8,11 @@ import Tutorial from '../tutorial/Tutorial';
 import { chaveSessaoTutorial } from '../tutorial/passos';
 import { urlPublicaAvatar } from '../lib/avatar';
 import { supabase } from '../lib/supabase';
-import { TEMA_KEY } from '../theme';
 import { loadUnreadCount } from './Notificacoes';
-import Inicio from './Inicio';
+import LimiteErro from '../components/LimiteErro';
 import { precisaOnboarding } from './Onboarding';
+
+const Inicio = lazy(() => import('./Inicio'));
 
 type NavItem = {
   to: string;
@@ -76,73 +78,99 @@ export function Logo() {
 }
 
 function ThemeToggle() {
-  const [escuro, setEscuro] = useState(() => document.documentElement.classList.contains('dark'));
-
-  function alternar() {
-    const proximo = !escuro;
-    document.documentElement.classList.toggle('dark', proximo);
-    localStorage.setItem(TEMA_KEY, proximo ? 'escuro' : 'claro');
-    setEscuro(proximo);
-  }
+  const { escuro, salvarTema, salvandoTema } = useAuth();
+  const [falha, setFalha] = useState(false);
 
   return (
-    <button
-      type="button"
-      onClick={alternar}
-      aria-label={escuro ? 'Ativar tema claro' : 'Ativar tema escuro'}
-      className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-    >
-      {escuro ? <Sun className="size-5" aria-hidden /> : <Moon className="size-5" aria-hidden />}
-    </button>
+    <div className="relative">
+      <button
+        type="button"
+        disabled={salvandoTema}
+        onClick={async () => setFalha(!(await salvarTema(escuro ? 'claro' : 'escuro')))}
+        aria-label={escuro ? 'Ativar tema claro' : 'Ativar tema escuro'}
+        className="grid size-10 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+      >
+        {escuro ? <Sun className="size-5" aria-hidden /> : <Moon className="size-5" aria-hidden />}
+      </button>
+      {falha && <p role="alert" className="absolute right-0 w-40 rounded-lg bg-red-50 p-2 text-sm text-red-800">
+        Falha ao salvar o tema. Tente novamente.
+      </p>}
+    </div>
   );
 }
 
 export default function Layout() {
-  const { session, profile, loading, signOut, concluirTutorial } = useAuth();
+  const { session, profile, loading, profileError, refreshProfile, signOut, concluirTutorial } = useAuth();
   const location = useLocation();
   const [naoLidas, setNaoLidas] = useState(0);
   const [maisAberto, setMaisAberto] = useState(false);
   const [tutorialAberto, setTutorialAberto] = useState(false);
   const [barraVisivel, setBarraVisivel] = useState(true);
   // Professor com solicitação pendente: fica só no painel aguardando aprovação.
-  const [aguardandoProf, setAguardandoProf] = useState(false);
+  const [pedido, setPedido] = useState<{ usuario: string; status: string | null } | null>(null);
   const userId = session?.user.id;
   // Conta de demonstração: o tutorial abre em todo acesso, mesmo já concluído no perfil.
   const tutorialSempreVisivel = profile?.tutorial_sempre_visivel === true;
+
+  const detalhe = location.pathname === '/calendario' ? new URLSearchParams(location.search).get('evento')
+    : location.pathname === '/avisos' ? new URLSearchParams(location.search).get('aviso') : null;
+  useEffect(() => {
+    setMaisAberto(false);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [location.pathname, detalhe]);
+
+  useEffect(() => {
+    if (!maisAberto) return;
+    const fechar = (evento: KeyboardEvent) => {
+      if (evento.key !== 'Escape') return;
+      setMaisAberto(false);
+      document.querySelector<HTMLButtonElement>('[aria-controls="menu-mais"]')?.focus();
+    };
+    document.addEventListener('keydown', fechar);
+    document.querySelector<HTMLElement>('#menu-mais a')?.focus({ preventScroll: true });
+    return () => document.removeEventListener('keydown', fechar);
+  }, [maisAberto]);
 
   // Abre automaticamente no primeiro acesso, enquanto o aluno não concluiu nem dispensou o tutorial nesta sessão.
   useEffect(() => {
     if (!userId || !profile) return;
     if (!tutorialSempreVisivel && profile.tutorial_concluido_em) return;
-    if (sessionStorage.getItem(chaveSessaoTutorial(userId))) return;
+    if (nestaAba.ler(chaveSessaoTutorial(userId))) return;
     setTutorialAberto(true);
   }, [userId, profile, tutorialSempreVisivel]);
 
   useEffect(() => {
     if (!userId) return;
-    void loadUnreadCount(userId).then(setNaoLidas);
+    let versao = 0;
+    const atualizar = () => {
+      const atual = ++versao;
+      void loadUnreadCount(userId).then((total) => {
+        if (atual === versao) setNaoLidas(total);
+      });
+    };
+    atualizar();
+    window.addEventListener('notificacoes-atualizadas', atualizar);
+    return () => {
+      versao++;
+      window.removeEventListener('notificacoes-atualizadas', atualizar);
+    };
   }, [userId, location.pathname]);
 
+  const verificarPedido = !!userId && profile?.role === 'student' && profile.active &&
+    !(session?.user.email ?? '').endsWith('@alunos.as-aulas.local');
   useEffect(() => {
-    if (!userId || profile?.role !== 'student') {
-      setAguardandoProf(false);
-      return;
-    }
-    // Alunos de nick entram pelo e-mail interno; quem tem e-mail real pode ser professor aguardando.
-    if ((session?.user.email ?? '').endsWith('@alunos.as-aulas.local')) {
-      setAguardandoProf(false);
+    if (!verificarPedido || !userId) {
+      setPedido(null);
       return;
     }
     let ativo = true;
-    supabase.from('teacher_requests').select('status').eq('user_id', userId).maybeSingle().then(({ data }) => {
-      if (ativo) setAguardandoProf(data?.status === 'pendente');
+    supabase.from('teacher_requests').select('status').eq('user_id', userId).maybeSingle().then(({ data, error }) => {
+      if (ativo) setPedido({ usuario: userId, status: error ? 'erro' : data?.status ?? null });
     });
-    return () => {
-      ativo = false;
-    };
-  }, [userId, profile, session]);
+    return () => { ativo = false; };
+  }, [userId, verificarPedido]);
 
-  if (loading) {
+  if (loading || (verificarPedido && pedido?.usuario !== userId)) {
     return (
       <div className="flex min-h-dvh items-center justify-center gap-3 text-slate-500" role="status">
         <ThinkingOrb state="connecting" size={32} />
@@ -151,9 +179,21 @@ export default function Layout() {
     );
   }
   if (!session) {
+    if (location.pathname === '/professor') return <Navigate to="/professores" replace />;
     if (location.pathname === '/') return <Inicio />;
     if (location.pathname === '/professores') return <Outlet />;
     return <Navigate to="/entrar" replace />;
+  }
+  if (profileError || !profile || !profile.active || (verificarPedido && pedido?.status === 'erro')) {
+    const inativa = profile?.active === false;
+    return (
+      <main className="mx-auto max-w-md space-y-4 p-8">
+        <h1 className="text-xl font-bold">As Aulas</h1>
+        <p role="alert">{inativa ? 'Sua conta está desativada. Fale com a direção da escola.' : 'Não foi possível verificar seu acesso. Confira sua conexão.'}</p>
+        {!inativa && <button type="button" className="min-h-11 underline" onClick={() => profileError ? void refreshProfile() : window.location.reload()}>Tentar novamente</button>}
+        <button type="button" className="ml-4 min-h-11 underline" onClick={() => void signOut()}>Sair</button>
+      </main>
+    );
   }
   // Professores têm painel próprio e não passam pelo onboarding de aluno.
   if (profile?.role === 'teacher') {
@@ -162,6 +202,7 @@ export default function Layout() {
     return <Navigate to="/professor" replace />;
   }
   // Professor aguardando aprovação não usa o painel do aluno: vai para a tela de espera.
+  const aguardandoProf = verificarPedido && (pedido?.status === 'pendente' || pedido?.status === 'rejeitado');
   if (aguardandoProf && location.pathname === '/professor') return <Outlet />;
   if (aguardandoProf) return <Navigate to="/professor" replace />;
   // Contas sem perfil concluído só acessam o onboarding até escolher nick e nome.
@@ -179,6 +220,7 @@ export default function Layout() {
 
   return (
     <div className="min-h-dvh md:flex">
+      <a href="#principal" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-indigo-700 focus:p-3 focus:text-white">Ir para o conteúdo</a>
       <aside className={`sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-6 overflow-y-auto border-r border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 ${barraVisivel ? 'md:flex' : 'md:hidden'}`}>
         <Logo />
         <nav aria-label="Principal" className="flex flex-col gap-5">
@@ -200,7 +242,7 @@ export default function Layout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 md:px-8">
-            <div className="md:hidden">
+            <div className="md:hidden max-[360px]:[&_span]:sr-only">
               <Logo />
             </div>
             <button
@@ -218,7 +260,7 @@ export default function Layout() {
               <Link
                 to="/notificacoes"
                 data-tutorial="notificacoes"
-                aria-label={naoLidas > 0 ? `Notificações: ${naoLidas} não lida(s)` : 'Notificações'}
+                aria-label={naoLidas > 0 ? `Notificações: ${naoLidas} não lida${naoLidas > 1 ? 's' : ''}${naoLidas > 99 ? ' · 99+' : ''}` : 'Notificações'}
                 className="relative flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <Bell className="size-5" aria-hidden />
@@ -244,6 +286,7 @@ export default function Layout() {
               <ThemeToggle />
               <Link
                 to="/perfil"
+                aria-label={`Meu perfil · ${fotoPerfil ? '' : iniciais + ' '}${nome}`}
                 className="flex items-center gap-2 rounded-lg hover:opacity-90"
               >
                 <span
@@ -255,14 +298,14 @@ export default function Layout() {
                   ) : (
                     iniciais || '?'
                   )}
-                </span>
+                </span>{' '}
                 <span className="hidden max-w-[10rem] truncate text-sm font-medium sm:block">{nome}</span>
               </Link>
               <button
                 type="button"
                 onClick={() => {
                   // Na conta de demonstração, a próxima entrada no mesmo navegador reabre o tutorial.
-                  if (tutorialSempreVisivel && userId) sessionStorage.removeItem(chaveSessaoTutorial(userId));
+                  if (tutorialSempreVisivel && userId) nestaAba.gravar(chaveSessaoTutorial(userId), null);
                   void signOut();
                 }}
                 aria-label="Sair"
@@ -275,11 +318,15 @@ export default function Layout() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-5 pb-32 sm:px-6 md:px-8 md:py-8 md:pb-10" style={{ paddingBottom: 'calc(8rem + env(safe-area-inset-bottom))' }}>
-          <Outlet />
+        <main id="principal" tabIndex={-1} className="mx-auto w-full max-w-5xl flex-1 px-4 py-5 pb-32 sm:px-6 md:px-8 md:py-8 md:pb-10" style={{ paddingBottom: 'calc(8rem + env(safe-area-inset-bottom))' }}>
+          <LimiteErro key={location.pathname}>
+            <Suspense fallback={<p role="status" className="py-8">Carregando…</p>}>
+              <Outlet />
+            </Suspense>
+          </LimiteErro>
         </main>
 
-        {tutorialAberto && userId && (
+        {tutorialAberto && userId && location.pathname !== '/bem-vindo' && (
           <Tutorial
             key={userId}
             onEncerrar={async (concluido) => {
@@ -290,7 +337,7 @@ export default function Layout() {
               }
               // Marca a sessão também ao concluir, para a conta de demonstração não reabrir
               // o tutorial logo após gravar a conclusão no perfil.
-              sessionStorage.setItem(chaveSessaoTutorial(userId), '1');
+              nestaAba.gravar(chaveSessaoTutorial(userId), '1');
               setTutorialAberto(false);
               return null;
             }}

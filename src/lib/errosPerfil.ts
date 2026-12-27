@@ -1,10 +1,11 @@
+import { TZ } from './datas';
 /** Traduz os erros das funções de perfil (nick, nome e onboarding) para o aluno. */
 
 function dataLiberacao(detalhe: string | null | undefined): string | null {
   if (!detalhe) return null;
   const data = new Date(detalhe);
   if (Number.isNaN(data.getTime())) return null;
-  return data.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+  return data.toLocaleDateString('pt-BR', { timeZone: TZ, day: '2-digit', month: 'long', year: 'numeric' });
 }
 
 export function mensagemErroPerfil(codigo: string, detalhe?: string | null): string {

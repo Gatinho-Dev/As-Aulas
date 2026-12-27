@@ -5,12 +5,7 @@ import { supabase } from '../lib/supabase';
 import { ThinkingOrb } from 'thinking-orbs';
 import { BorderBeam } from 'border-beam';
 import { Logo } from './Layout';
-import { ANOS_FUND2 } from './Turmas';
-
-function letraSala(nome: string): string {
-  const m = nome.match(/\b([A-D])\b\s*$/i);
-  return m ? m[1].toUpperCase() : nome.trim().slice(-1).toUpperCase();
-}
+import SeletorTurma from '../components/SeletorTurma';
 
 type SignupClass = {
   id: string;
@@ -31,9 +26,8 @@ export default function Login() {
   const [nick, setNick] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [year, setYear] = useState('');
   const [classId, setClassId] = useState('');
-  const [classes, setClasses] = useState<SignupClass[]>([]);
+  const [classes, setClasses] = useState<SignupClass[] | null>(null);
   const [classesError, setClassesError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(() => erroDoRetornoGoogle(searchParams));
   const [busy, setBusy] = useState(false);
@@ -42,7 +36,7 @@ export default function Login() {
   useEffect(() => {
     if (mode !== 'criar') return;
     let active = true;
-    supabase.rpc('list_signup_classes').then(({ data, error: rpcError }) => {
+    supabase.rpc('turmas_disponiveis').then(({ data, error: rpcError }) => {
       if (!active) return;
       if (rpcError) setClassesError('Não foi possível carregar as turmas. Tente novamente em instantes.');
       else {
@@ -70,9 +64,14 @@ export default function Login() {
     if (passkeyBusy || busy || googleBusy) return;
     setError(null);
     setPasskeyBusy(true);
-    const { error: passkeyError } = await supabase.auth.signInWithPasskey();
-    setPasskeyBusy(false);
-    if (passkeyError) setError('Não foi possível entrar com a passkey. Tente novamente ou use sua senha.');
+    try {
+      const { error } = await supabase.auth.signInWithPasskey();
+      if (error) setError('Não foi possível entrar com a passkey. Tente novamente ou use sua senha.');
+    } catch {
+      setError('A passkey não está disponível. Entre com sua senha.');
+    } finally {
+      setPasskeyBusy(false);
+    }
   }
 
   async function handleGoogle() {
@@ -87,10 +86,6 @@ export default function Login() {
     }
   }
 
-  const classesOfYear = classes.filter((c) => String(c.school_year) === year);
-  const idPorLetraLogin = new Map(classesOfYear.map((c) => [letraSala(c.name), c.id]));
-  const letraLogin = classesOfYear.find((c) => c.id === classId)?.name ? letraSala(classesOfYear.find((c) => c.id === classId)!.name) : '';
-
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -99,30 +94,36 @@ export default function Login() {
       return;
     }
     if (!NICK_REGEX.test(nick.trim())) {
-      setError('Nick inválido: use de 3 a 20 letras, números ou _.');
+      setError('Nick inválido: use de 3 a 20 letras, números, _ ou ponto.');
       return;
     }
     if (mode === 'criar') {
-      if (!name.trim()) {
-        setError('Informe seu nome.');
+      if (name.trim().length < 2 || name.trim().length > 40) {
+        setError('Informe um nome de 2 a 40 caracteres.');
         return;
       }
-      if (!year || !classId) {
+      if (password.length < 6) {
+        setError('A senha deve ter pelo menos 6 caracteres.');
+        return;
+      }
+      if (!classId || !classes?.some(c => c.id === classId)) {
         setError('Escolha o ano e a sala.');
         return;
       }
     }
+    if (busy || passkeyBusy || googleBusy) return;
     setBusy(true);
-    const result =
-      mode === 'entrar'
+    try {
+      const result = mode === 'entrar'
         ? await signIn(nick.trim(), password)
         : await signUp(name.trim(), nick.trim(), password, classId);
-    setBusy(false);
-    if (result) {
-      setError(result);
-      return;
+      if (result) setError(result);
+      else if (mode === 'entrar') void pedirParaSalvarSenha(nick.trim(), password);
+    } catch {
+      setError('Não foi possível concluir o acesso. Confira sua conexão e tente novamente.');
+    } finally {
+      setBusy(false);
     }
-    if (mode === 'entrar') void pedirParaSalvarSenha(nick.trim(), password);
   }
 
   return (
@@ -155,6 +156,7 @@ export default function Login() {
                 <input
                   id="nome"
                   name="name"
+                  maxLength={40}
                   className={inputClass}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -167,6 +169,7 @@ export default function Login() {
               <input
                 id="nick"
                 name="username"
+                maxLength={20}
                 className={inputClass}
                 value={nick}
                 onChange={(e) => setNick(e.target.value)}
@@ -179,7 +182,7 @@ export default function Login() {
               />
               {mode === 'criar' && (
                 <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">
-                  De 3 a 20 letras, números ou _.
+                  De 3 a 20 letras, números, _ ou ponto.
                 </span>
               )}
             </Field>
@@ -211,20 +214,7 @@ export default function Login() {
 
             {mode === 'criar' && (
               <>
-                <div>
-                  <p className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">1. Ano — 6º ao 9º</p>
-                  <div className="grid grid-cols-4 gap-2" role="group" aria-label="Escolha o ano">
-                    {ANOS_FUND2.map((y) => (<button key={y} type="button" onClick={() => { setYear(String(y)); setClassId(''); }} aria-pressed={year === String(y)} className={year === String(y) ? 'rounded-xl bg-indigo-700 px-2 py-2.5 font-semibold text-white' : 'rounded-xl border border-slate-300 px-2 py-2.5 font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800'}>{y}º</button>))}
-                  </div>
-                </div>
-                <div>
-                  <p className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">2. Sala — A, B, C ou D</p>
-                  {!year ? (<p className="text-sm text-slate-500">Escolha o ano para ver as salas.</p>) : (
-                  <div className="grid grid-cols-4 gap-2" role="group" aria-label="Escolha a sala">
-                    {['A','B','C','D'].map((letra) => { const id = idPorLetraLogin.get(letra); return (<button key={letra} type="button" disabled={!id} onClick={() => id && setClassId(id)} aria-pressed={letraLogin === letra} className={letraLogin === letra ? 'rounded-xl bg-indigo-700 px-2 py-2.5 text-lg font-bold text-white' : 'rounded-xl border border-slate-300 px-2 py-2.5 text-lg font-bold hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800'}>{letra}</button>); })}
-                  </div>
-                  )}
-                </div>
+                {!classesError && <SeletorTurma turmas={classes} id={classId} selecionar={setClassId} />}
                 {classesError && (
                   <p role="alert" className="text-sm text-red-700 dark:text-red-300">
                     {classesError}

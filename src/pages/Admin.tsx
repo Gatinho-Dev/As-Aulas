@@ -1,16 +1,25 @@
+import { useFiltros } from '../lib/useFiltros';
+import HistoricoPublicacoes from '../components/HistoricoPublicacoes';
+import { todasPaginas } from '../lib/paginacao';
+import MatriculasAdmin from './MatriculasAdmin';
+import EventosAdmin from './EventosAdmin';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { supabase } from '../lib/supabase';
-import { formatDateTime, TYPE_LABEL, type AssignmentType } from './assignmentUtils';
+import { formatDateTime, prazoISO, prazoLocal, TYPE_LABEL, type AssignmentType } from './assignmentUtils';
 import { inputClass } from './Login';
 import { anoLabel, TURNO_LABEL } from './Turmas';
+import HorariosAdmin from './HorariosAdmin';
 import ProfessoresAdmin from './ProfessoresAdmin';
 
-type Aba = 'turmas' | 'disciplinas' | 'representantes' | 'atividades' | 'avisos' | 'professores';
+type Aba = 'matriculas' | 'eventos' | 'horarios' | 'turmas' | 'disciplinas' | 'representantes' | 'atividades' | 'avisos' | 'professores';
 
 const ABAS: { id: Aba; label: string }[] = [
   { id: 'turmas', label: 'Turmas' },
+  { id: 'matriculas', label: 'Matrículas' },
   { id: 'disciplinas', label: 'Disciplinas' },
+  { id: 'horarios', label: 'Horários' },
+  { id: 'eventos', label: 'Eventos' },
   { id: 'representantes', label: 'Representantes' },
   { id: 'atividades', label: 'Atividades' },
   { id: 'avisos', label: 'Avisos' },
@@ -34,7 +43,7 @@ type Erros = Record<string, string>;
 type TurmaAdmin = { id: string; name: string; school_year: number; shift: string | null; description: string | null; active: boolean };
 type DisciplinaAdmin = { id: string; name: string; color: string; description: string | null; active: boolean };
 type Vinculo = { class_id: string; subject_id: string; teacher_name: string | null; classes: { name: string } | null; subjects: { name: string } | null };
-type AtividadeAdmin = { id: string; type: AssignmentType; title: string; due_at: string; status: string; classes: { name: string } | null; subjects: { name: string } | null };
+type AtividadeAdmin = { id: string; updated_at: string; type: AssignmentType; title: string; due_at: string; status: string; classes: { name: string } | null; subjects: { name: string } | null };
 type AvisoAdmin = { id: string; title: string; category: string; importance: string; status: string; published_at: string | null; is_global: boolean; announcement_targets: { class_id: string }[] };
 type PerfilResumo = { display_name: string; username: string | null } | null;
 type RepAdmin = { class_id: string; user_id: string; classes: { name: string } | null; profiles: PerfilResumo };
@@ -74,7 +83,8 @@ function Sucesso({ children }: { children: ReactNode }) {
 
 export default function Admin() {
   const { profile, session } = useAuth();
-  const [aba, setAba] = useState<Aba>('turmas');
+  const {parametros, alterar} = useFiltros();
+  const aba = ABAS.find(a => a.id === parametros.get('aba'))?.id ?? 'turmas';
 
   if (!profile) return <p role="status">Carregando…</p>;
   if (profile.role !== 'admin') {
@@ -89,7 +99,7 @@ export default function Admin() {
         <h1 id="titulo-admin" className="text-2xl font-bold">
           Painel administrativo
         </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">Gerencie turmas, disciplinas, atividades e avisos.</p>
+        <p className="text-sm text-slate-600 dark:text-slate-400">Organize as turmas, os horários, o calendário e a equipe da escola.</p>
       </div>
 
       <div role="tablist" aria-label="Seções do painel" className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800">
@@ -99,7 +109,7 @@ export default function Admin() {
             role="tab"
             type="button"
             aria-selected={aba === a.id}
-            onClick={() => setAba(a.id)}
+            onClick={() => alterar('aba', a.id)}
             className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
               aba === a.id
                 ? 'border-indigo-700 text-indigo-900 dark:border-indigo-300 dark:text-indigo-200'
@@ -112,7 +122,10 @@ export default function Admin() {
       </div>
 
       {aba === 'turmas' && <TurmasAdmin />}
+      {aba === 'matriculas' && <MatriculasAdmin />}
       {aba === 'disciplinas' && <DisciplinasAdmin />}
+      {aba === 'eventos' && <EventosAdmin autorId={autorId} />}
+      {aba === 'horarios' && <HorariosAdmin />}
       {aba === 'representantes' && <RepresentantesAdmin />}
       {aba === 'atividades' && <AtividadesAdmin autorId={autorId} />}
       {aba === 'avisos' && <AvisosAdmin autorId={autorId} />}
@@ -216,9 +229,9 @@ function TurmasAdmin() {
               <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
                 <div>
                   <p className="font-medium">
-                    {t.name} {!t.active && <span className="text-xs text-slate-500">(inativa)</span>}
+                    {t.name} {!t.active && <span className="text-xs text-slate-600 dark:text-slate-300">(inativa)</span>}
                   </p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
                     {anoLabel(t.school_year)}
                     {t.shift ? ` · ${TURNO_LABEL[t.shift]}` : ''}
                   </p>
@@ -432,23 +445,44 @@ export function AtividadesAdmin({ autorId, turmaIds, turmaFixa }: { autorId: str
   const [descricao, setDescricao] = useState('');
   const [turmaId, setTurmaId] = useState('');
   const [disciplinaId, setDisciplinaId] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const [vinculosSala, setVinculosSala] = useState<{ class_id: string; subject_id: string }[]>([]);
+  const [reagendar, setReagendar] = useState<string | null>(null);
+  const [novoPrazo, setNovoPrazo] = useState('');
   const [prazo, setPrazo] = useState('');
   const [publicar, setPublicar] = useState(true);
   const [erros, setErros] = useState<Erros>({});
   const [msg, setMsg] = useState<{ tipo: 'erro' | 'ok'; texto: string } | null>(null);
 
   async function carregar() {
-    const baseAtividades = supabase.from('assignments').select('id, type, title, due_at, status, classes(name), subjects(name)').order('due_at', { ascending: false });
-    const baseTurmas = supabase.from('classes').select('id, name, school_year, shift, description, active').eq('active', true).order('name');
-    const [a, t, d] = await Promise.all([
-      turmaIds ? baseAtividades.in('class_id', turmaIds) : baseAtividades,
-      turmaIds ? baseTurmas.in('id', turmaIds) : baseTurmas,
-      supabase.from('subjects').select('id, name, color, description, active').eq('active', true).order('name'),
-    ]);
-    if (a.error) setMsg({ tipo: 'erro', texto: 'Não foi possível carregar as atividades.' });
-    setAtividades((a.data ?? []) as unknown as AtividadeAdmin[]);
-    setTurmas((t.data ?? []) as TurmaAdmin[]);
-    setDisciplinas((d.data ?? []) as DisciplinaAdmin[]);
+    try {
+      const baseTurmas = supabase.from('classes').select('id, name, school_year, shift, description, active').eq('active', true).order('name');
+      const [lista, t, d, vinculos] = await Promise.all([
+        todasPaginas((inicio, fim) => {
+          const consulta = supabase.from('assignments')
+            .select('id, updated_at, type, title, due_at, status, classes(name), subjects(name)', {count:'exact'})
+            .order('due_at', {ascending:false}).order('id');
+          if (turmaIds) consulta.in('class_id', turmaIds);
+          return consulta.range(inicio, fim);
+        }),
+        turmaIds ? baseTurmas.in('id', turmaIds) : baseTurmas,
+        supabase.from('subjects').select('id, name, color, description, active').eq('active', true).order('name'),
+        todasPaginas((inicio, fim) => {
+          const consulta = supabase.from('class_subjects').select('class_id, subject_id', {count:'exact'})
+            .order('class_id').order('subject_id');
+          if (turmaIds) consulta.in('class_id', turmaIds);
+          return consulta.range(inicio, fim);
+        }),
+      ]);
+      if (t.error || d.error) throw t.error || d.error;
+      setVinculosSala(vinculos);
+      setAtividades(lista as unknown as AtividadeAdmin[]);
+      setTurmas(t.data as TurmaAdmin[]);
+      setDisciplinas(d.data as DisciplinaAdmin[]);
+    } catch {
+      setMsg({tipo:'erro', texto:'Não foi possível carregar as atividades. Tente novamente.'});
+      setAtividades(anteriores => anteriores ?? []);
+    }
   }
 
   useEffect(() => {
@@ -459,14 +493,17 @@ export function AtividadesAdmin({ autorId, turmaIds, turmaFixa }: { autorId: str
     e.preventDefault();
     const novos: Erros = {};
     if (!titulo.trim()) novos.titulo = 'Informe o título.';
+    if (salvando) return;
     const turmaDestino = turmaFixa ?? turmaId;
+    const entrega = prazoISO(prazo);
     if (!turmaDestino) novos.turma = 'Escolha a turma.';
-    if (!disciplinaId) novos.disciplina = 'Escolha a disciplina.';
-    if (!prazo) novos.prazo = 'Informe o prazo de entrega.';
-    else if (publicar && new Date(prazo).getTime() < Date.now()) novos.prazo = 'Um item publicado precisa de prazo futuro.';
+    if (!disponiveis.some((d) => d.id === disciplinaId)) novos.disciplina = 'Escolha a disciplina.';
+    if (!entrega) novos.prazo = 'Informe um prazo válido.';
+    else if (publicar && Date.parse(entrega) <= Date.now()) novos.prazo = 'Um item publicado precisa de prazo futuro.';
     setErros(novos);
-    if (Object.keys(novos).length) return;
+    if (Object.keys(novos).length || !entrega) return;
 
+    setSalvando(true);
     const agora = new Date().toISOString();
     const { error } = await supabase.from('assignments').insert({
       type: tipo,
@@ -474,11 +511,12 @@ export function AtividadesAdmin({ autorId, turmaIds, turmaFixa }: { autorId: str
       description: descricao.trim() || null,
       class_id: turmaDestino,
       subject_id: disciplinaId,
-      due_at: new Date(prazo).toISOString(),
+      due_at: entrega,
       status: publicar ? 'publicada' : 'rascunho',
       published_at: publicar ? agora : null,
       created_by: autorId,
     });
+    setSalvando(false);
     if (error) {
       setMsg({ tipo: 'erro', texto: mensagemErro(error) });
       return;
@@ -491,53 +529,103 @@ export function AtividadesAdmin({ autorId, turmaIds, turmaFixa }: { autorId: str
   }
 
   async function alterarStatus(a: AtividadeAdmin, status: 'publicada' | 'arquivada') {
+    if (salvando) return;
+    if (status === 'publicada' && Date.parse(a.due_at) <= Date.now()) {
+      setMsg({ tipo: 'erro', texto: 'Escolha um novo prazo antes de publicar.' });
+      setReagendar(a.id);
+      setNovoPrazo(prazoLocal(a.due_at));
+      return;
+    }
+    setSalvando(true);
     const atualiza: Record<string, string | null> = { status, updated_at: new Date().toISOString() };
     if (status === 'publicada') atualiza.published_at = new Date().toISOString();
-    const { error } = await supabase.from('assignments').update(atualiza).eq('id', a.id);
+    const { error } = await supabase.from('assignments').update(atualiza).eq('id', a.id).eq('updated_at', a.updated_at).select('id').single();
+    setSalvando(false);
     if (error) setMsg({ tipo: 'erro', texto: 'Não foi possível alterar o status. Verifique se o prazo ainda é futuro.' });
     else setMsg({ tipo: 'ok', texto: status === 'publicada' ? 'Atividade publicada.' : 'Atividade arquivada.' });
     void carregar();
   }
 
+  async function salvarPrazo(a: AtividadeAdmin) {
+    if (salvando) return;
+    const iso = prazoISO(novoPrazo);
+    if (!iso || Date.parse(iso) <= Date.now()) {
+      setMsg({ tipo: 'erro', texto: 'Informe uma data futura para o novo prazo.' });
+      return;
+    }
+    setSalvando(true);
+    const { error } = await supabase.from('assignments').update({ due_at: iso })
+      .eq('id', a.id).eq('updated_at', a.updated_at).select('id').single();
+    setSalvando(false);
+    if (error) setMsg({ tipo: 'erro', texto: 'Não foi possível alterar o prazo. Atualize a página e tente novamente.' });
+    else {
+      setReagendar(null);
+      setMsg({ tipo: 'ok', texto: 'Prazo atualizado.' });
+      void carregar();
+    }
+  }
+
+  const destino = turmaFixa ?? turmaId;
+  const disponiveis = disciplinas.filter((d) => vinculosSala.some((v) => v.class_id === destino && v.subject_id === d.id));
+
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
-      <div className="space-y-3">
-        <h2 className="font-semibold">Atividades</h2>
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="min-w-0 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-semibold">Atividades</h2>
+          <a href="#form-ativ" className="inline-flex min-h-11 items-center text-sm font-semibold text-indigo-800 underline lg:hidden dark:text-indigo-300">Criar atividade</a>
+        </div>
         {msg && (msg.tipo === 'erro' ? <Aviso>{msg.texto}</Aviso> : <Sucesso>{msg.texto}</Sucesso>)}
         {atividades === null ? (
           <div className="h-16 animate-pulse rounded-xl bg-slate-200 dark:bg-slate-800" role="status" aria-label="Carregando atividades" />
         ) : atividades.length === 0 ? (
           <p className="text-sm text-slate-600 dark:text-slate-400">Nenhuma atividade cadastrada.</p>
         ) : (
-          <ul className="space-y-2">
-            {atividades.map((a) => (
+          <HistoricoPublicacoes itens={atividades} tipo="atividades">
+            {(a) => (
               <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
                 <div className="min-w-0">
                   <p className="truncate font-medium">{a.title}</p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
                     {TYPE_LABEL[a.type]} · {a.subjects?.name} · {a.classes?.name} · prazo {formatDateTime(a.due_at)} · {a.status}
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={salvando} onClick={() => {
+                    setReagendar(a.id);
+                    setNovoPrazo(prazoLocal(a.due_at));
+                    setMsg(null);
+                  }} className="rounded-lg border border-slate-300 px-3 py-1 text-sm dark:border-slate-700">
+                    Alterar prazo <span className="sr-only">{a.title}</span>
+                  </button>
                   {a.status !== 'publicada' && (
-                    <button type="button" onClick={() => void alterarStatus(a, 'publicada')} className="rounded-lg border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
+                    <button type="button" disabled={salvando} onClick={() => void alterarStatus(a, 'publicada')} className="rounded-lg border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
                       Publicar <span className="sr-only">{a.title}</span>
                     </button>
                   )}
                   {a.status !== 'arquivada' && (
-                    <button type="button" onClick={() => void alterarStatus(a, 'arquivada')} className="rounded-lg border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
+                    <button type="button" disabled={salvando} onClick={() => void alterarStatus(a, 'arquivada')} className="rounded-lg border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
                       Arquivar <span className="sr-only">{a.title}</span>
                     </button>
                   )}
                 </div>
+                {reagendar === a.id && <div className="grid w-full gap-2">
+                  <label className="text-sm">Novo prazo (Brasília)
+                    <input type="datetime-local" value={novoPrazo} onChange={(e) => setNovoPrazo(e.target.value)} className={inputClass} />
+                  </label>
+                  <div className="flex gap-3">
+                    <button type="button" disabled={salvando} className="rounded-lg bg-indigo-700 px-3 py-2 text-sm text-white" onClick={() => void salvarPrazo(a)}>Salvar prazo</button>
+                    <button type="button" onClick={() => setReagendar(null)}>Cancelar</button>
+                  </div>
+                </div>}
               </li>
-            ))}
-          </ul>
+            )}
+          </HistoricoPublicacoes>
         )}
       </div>
 
       <form onSubmit={salvar} noValidate className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" aria-labelledby="form-ativ">
-        <h2 id="form-ativ" className="font-semibold">Nova atividade</h2>
+        <h2 id="form-ativ" tabIndex={-1} className="scroll-mt-36 font-semibold">Nova atividade</h2>
         <div>
           <label htmlFor="ativ-tipo" className="mb-1 block text-sm font-medium">Tipo</label>
           <select id="ativ-tipo" value={tipo} onChange={(e) => setTipo(e.target.value as AssignmentType)} className={inputClass}>
@@ -553,19 +641,20 @@ export function AtividadesAdmin({ autorId, turmaIds, turmaFixa }: { autorId: str
           </p>
         ) : (
           <Campo id="ativ-turma" label="Turma" erro={erros.turma}>
-            <select id="ativ-turma" value={turmaId} onChange={(e) => setTurmaId(e.target.value)} className={inputClass}>
+            <select id="ativ-turma" value={turmaId} onChange={(e) => { setTurmaId(e.target.value); setDisciplinaId(''); }} className={inputClass}>
               <option value="">Escolha…</option>
               {turmas.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </Campo>
         )}
         <Campo id="ativ-disc" label="Disciplina" erro={erros.disciplina}>
-          <select id="ativ-disc" value={disciplinaId} onChange={(e) => setDisciplinaId(e.target.value)} className={inputClass}>
+          <select disabled={!destino || !disponiveis.length} id="ativ-disc" value={disciplinaId} onChange={(e) => setDisciplinaId(e.target.value)} className={inputClass}>
             <option value="">Escolha…</option>
-            {disciplinas.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            {disponiveis.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </Campo>
-        <Campo id="ativ-prazo" label="Prazo" erro={erros.prazo}>
+        {destino && !disponiveis.length && atividades && <p className="text-sm" role="status">A direção precisa vincular disciplinas ativas a esta sala antes de publicar.</p>}
+        <Campo id="ativ-prazo" label="Prazo (horário de Brasília)" erro={erros.prazo}>
           <input id="ativ-prazo" type="datetime-local" value={prazo} onChange={(e) => setPrazo(e.target.value)} className={inputClass} aria-invalid={!!erros.prazo} />
         </Campo>
         <div>
@@ -576,7 +665,7 @@ export function AtividadesAdmin({ autorId, turmaIds, turmaFixa }: { autorId: str
           <input type="checkbox" checked={publicar} onChange={(e) => setPublicar(e.target.checked)} className="size-4" />
           Publicar agora para a turma
         </label>
-        <button type="submit" className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-800">Salvar atividade</button>
+        <button type="submit" className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-800" disabled={salvando || !disponiveis.length}>{salvando ? 'Salvando…' : 'Salvar atividade'}</button>
       </form>
     </div>
   );
@@ -666,7 +755,7 @@ function RepresentantesAdmin() {
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="space-y-3">
         <h2 className="font-semibold">Representantes por turma</h2>
         {msg && (msg.tipo === 'erro' ? <Aviso>{msg.texto}</Aviso> : <Sucesso>{msg.texto}</Sucesso>)}
@@ -680,7 +769,7 @@ function RepresentantesAdmin() {
               <li key={`${r.class_id}-${r.user_id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
                 <div className="min-w-0">
                   <p className="truncate font-medium">{nomeAluno(r.profiles)}</p>
-                  <p className="text-xs text-slate-500">{r.classes?.name}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">{r.classes?.name}</p>
                 </div>
                 <button type="button" onClick={() => void remover(r)} className="rounded-lg border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
                   Remover <span className="sr-only">{nomeAluno(r.profiles)}</span>
@@ -716,6 +805,7 @@ function RepresentantesAdmin() {
 
 export function AvisosAdmin({ autorId, turmaIds, turmaFixa }: { autorId: string; turmaIds?: string[]; turmaFixa?: string }) {
   const representante = !!turmaIds;
+  const [enviando, setEnviando] = useState(false);
   const [avisos, setAvisos] = useState<AvisoAdmin[] | null>(null);
   const [turmas, setTurmas] = useState<TurmaAdmin[]>([]);
   const [titulo, setTitulo] = useState('');
@@ -728,16 +818,26 @@ export function AvisosAdmin({ autorId, turmaIds, turmaFixa }: { autorId: string;
   const [msg, setMsg] = useState<{ tipo: 'erro' | 'ok'; texto: string } | null>(null);
 
   async function carregar() {
-    const base = supabase.from('announcements').select('id, title, category, importance, status, published_at, is_global, announcement_targets(class_id)').order('published_at', { ascending: false });
-    const baseTurmas = supabase.from('classes').select('id, name, school_year, shift, description, active').eq('active', true).order('name');
-    const [a, t] = await Promise.all([
-      representante ? base.eq('author_id', autorId) : base,
-      turmaIds ? baseTurmas.in('id', turmaIds) : baseTurmas,
-    ]);
-    if (a.error) setMsg({ tipo: 'erro', texto: 'Não foi possível carregar os avisos.' });
-    const lista = (a.data ?? []) as unknown as AvisoAdmin[];
-    setAvisos(turmaFixa ? lista.filter((aviso) => aviso.announcement_targets.some((alvo) => alvo.class_id === turmaFixa)) : lista);
-    setTurmas((t.data ?? []) as TurmaAdmin[]);
+    try {
+      const baseTurmas = supabase.from('classes').select('id, name, school_year, shift, description, active').eq('active', true).order('name');
+      const [avisos, t] = await Promise.all([
+        todasPaginas((inicio, fim) => {
+          const consulta = supabase.from('announcements')
+            .select('id, title, category, importance, status, published_at, is_global, announcement_targets(class_id)', {count:'exact'})
+            .order('published_at', {ascending:false}).order('id');
+          if (representante) consulta.eq('author_id', autorId);
+          return consulta.range(inicio, fim);
+        }),
+        turmaIds ? baseTurmas.in('id', turmaIds) : baseTurmas,
+      ]);
+      if (t.error) throw t.error;
+      const lista = avisos as unknown as AvisoAdmin[];
+      setAvisos(turmaFixa ? lista.filter(aviso => aviso.announcement_targets.some(alvo => alvo.class_id === turmaFixa)) : lista);
+      setTurmas(t.data as TurmaAdmin[]);
+    } catch {
+      setMsg({tipo:'erro', texto:'Não foi possível carregar os avisos. Tente novamente.'});
+      setAvisos(anteriores => anteriores ?? []);
+    }
   }
 
   useEffect(() => {
@@ -758,34 +858,20 @@ export function AvisosAdmin({ autorId, turmaIds, turmaFixa }: { autorId: string;
     setErros(novos);
     if (Object.keys(novos).length) return;
 
-    const agora = new Date().toISOString();
-    const { data, error } = await supabase
-      .from('announcements')
-      .insert({
-        title: titulo.trim(),
-        body: corpo.trim(),
-        category: categoria,
-        importance: importancia,
-        is_global: paraTodos,
-        author_id: autorId,
-        status: 'publicado',
-        published_at: agora,
-      })
-      .select('id')
-      .single();
-    if (error || !data) {
+    if (enviando) return;
+    setEnviando(true);
+    const { error } = await supabase.rpc('publicar_aviso', {
+      p_titulo: titulo.trim(),
+      p_corpo: corpo.trim(),
+      p_categoria: categoria,
+      p_importancia: importancia,
+      p_global: paraTodos,
+      p_turmas: paraTodos ? [] : destinoFixo,
+    });
+    setEnviando(false);
+    if (error) {
       setMsg({ tipo: 'erro', texto: mensagemErro(error) });
       return;
-    }
-    if (!paraTodos) {
-      const { error: errAlvo } = await supabase
-        .from('announcement_targets')
-        .insert(destinoFixo.map((class_id) => ({ announcement_id: data.id, class_id })));
-      if (errAlvo) {
-        setMsg({ tipo: 'erro', texto: 'O aviso foi criado, mas não foi possível associar as turmas. Edite-o para tentar de novo.' });
-        void carregar();
-        return;
-      }
     }
     setTitulo('');
     setCorpo('');
@@ -797,44 +883,51 @@ export function AvisosAdmin({ autorId, turmaIds, turmaFixa }: { autorId: string;
 
   async function arquivar(a: AvisoAdmin) {
     if (!window.confirm(`Arquivar o aviso "${a.title}"? Ele deixará de aparecer para os alunos.`)) return;
-    const { error } = await supabase.from('announcements').update({ status: 'arquivado', updated_at: new Date().toISOString() }).eq('id', a.id);
+    if (enviando) return;
+    setEnviando(true);
+    const { error } = await supabase.from('announcements').update({ status: 'arquivado', updated_at: new Date().toISOString() })
+      .eq('id', a.id).eq('status', a.status).select('id').single();
+    setEnviando(false);
     if (error) setMsg({ tipo: 'erro', texto: 'Não foi possível arquivar o aviso.' });
     else setMsg({ tipo: 'ok', texto: 'Aviso arquivado.' });
     void carregar();
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="space-y-3">
-        <h2 className="font-semibold">Avisos</h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-semibold">Avisos</h2>
+          <a href="#form-aviso" className="inline-flex min-h-11 items-center text-sm font-semibold text-indigo-800 underline lg:hidden dark:text-indigo-300">Criar aviso</a>
+        </div>
         {msg && (msg.tipo === 'erro' ? <Aviso>{msg.texto}</Aviso> : <Sucesso>{msg.texto}</Sucesso>)}
         {avisos === null ? (
           <div className="h-16 animate-pulse rounded-xl bg-slate-200 dark:bg-slate-800" role="status" aria-label="Carregando avisos" />
         ) : avisos.length === 0 ? (
           <p className="text-sm text-slate-600 dark:text-slate-400">Nenhum aviso cadastrado.</p>
         ) : (
-          <ul className="space-y-2">
-            {avisos.map((a) => (
+          <HistoricoPublicacoes itens={avisos} tipo="avisos">
+            {(a) => (
               <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
                 <div className="min-w-0">
                   <p className="truncate font-medium">{a.title}</p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
                     {CATEGORIAS_AVISO[a.category]} · {IMPORTANCIA_AVISO[a.importance]} · {a.is_global ? 'Todas as turmas' : `${a.announcement_targets.length} turma(s)`} · {a.status}
                   </p>
                 </div>
                 {a.status !== 'arquivado' && (
-                  <button type="button" onClick={() => void arquivar(a)} className="rounded-lg border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
+                  <button type="button" disabled={enviando} onClick={() => void arquivar(a)} className="rounded-lg border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
                     Arquivar <span className="sr-only">{a.title}</span>
                   </button>
                 )}
               </li>
-            ))}
-          </ul>
+            )}
+          </HistoricoPublicacoes>
         )}
       </div>
 
       <form onSubmit={publicar} noValidate className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" aria-labelledby="form-aviso">
-        <h2 id="form-aviso" className="font-semibold">Novo aviso</h2>
+        <h2 id="form-aviso" tabIndex={-1} className="scroll-mt-36 font-semibold">Novo aviso</h2>
         <Campo id="av-titulo" label="Título" erro={erros.titulo}>
           <input id="av-titulo" value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={150} className={inputClass} aria-invalid={!!erros.titulo} />
         </Campo>
@@ -881,7 +974,7 @@ export function AvisosAdmin({ autorId, turmaIds, turmaFixa }: { autorId: string;
           {erros.destino && <p className="text-sm text-red-700 dark:text-red-300">{erros.destino}</p>}
         </fieldset>
         )}
-        <button type="submit" className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-800">Publicar aviso</button>
+        <button type="submit" className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-800" disabled={enviando}>{enviando ? 'Publicando…' : 'Publicar aviso'}</button>
       </form>
     </div>
   );

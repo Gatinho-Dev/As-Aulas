@@ -77,7 +77,7 @@ export default function PreviaPerfil({
         </p>
         <p
           className={`mt-2 whitespace-pre-line break-words text-sm leading-relaxed ${
-            bioLimpa ? 'text-slate-700 dark:text-slate-300' : 'italic text-slate-400 dark:text-slate-500'
+            bioLimpa ? 'text-slate-700 dark:text-slate-300' : 'italic text-slate-600 dark:text-slate-400'
           }`}
         >
           {bioLimpa || placeholderBio}

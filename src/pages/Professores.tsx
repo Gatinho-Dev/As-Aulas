@@ -5,7 +5,7 @@ import { ThinkingOrb } from 'thinking-orbs';
 import { useAuth } from '../auth/AuthContext';
 import { supabase } from '../lib/supabase';
 import { Logo } from './Layout';
-import { ANOS_FUND2, letraDaTurma } from './Turmas';
+import { anosDisponiveis } from '../components/SeletorTurma';
 
 type TurmaOpcao = { id: string; name: string; school_year: number; shift: string | null };
 
@@ -17,7 +17,7 @@ function validarEmail(v: string): boolean {
 }
 
 export default function Professores() {
-  const { session, profile, loading, signInTeacher, signUpTeacher, refreshProfile } = useAuth();
+  const { session, profile, loading, signInTeacher, signUpTeacher, profileError } = useAuth();
   const navigate = useNavigate();
   const [modo, setModo] = useState<'entrar' | 'criar'>(() =>
     new URLSearchParams(window.location.search).get('modo') === 'criar' ? 'criar' : 'entrar',
@@ -32,56 +32,35 @@ export default function Professores() {
   const [salas, setSalas] = useState<string[]>([]);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
-  const [verificandoSol, setVerificandoSol] = useState(true);
+  const [confirmacao, setConfirmacao] = useState(false);
+  const [erroTurmas, setErroTurmas] = useState(false);
 
   useEffect(() => {
     let ativo = true;
-    supabase.rpc('list_signup_classes').then(({ data }) => {
-      if (ativo) setTurmas(((data ?? []) as TurmaOpcao[]).filter((t) => ANOS_FUND2.includes(t.school_year)));
+    supabase.rpc('list_signup_classes').then(({ data, error }) => {
+      if (ativo) setErroTurmas(!!error);
+      if (ativo) setTurmas((data ?? []) as TurmaOpcao[]);
     });
     return () => {
       ativo = false;
     };
   }, []);
 
-  const turmasPorAno = useMemo(() => {
-    const mapa = new Map<number, TurmaOpcao[]>();
-    for (const t of turmas) {
-      const lista = mapa.get(t.school_year) ?? [];
-      lista.push(t);
-      mapa.set(t.school_year, lista);
-    }
-    return mapa;
-  }, [turmas]);
-
-  // Sala = combinação ano+letra; só mostra salas dos anos escolhidos.
-  const salasDisponiveis = useMemo(() => {
-    const out: { key: string; ano: number; letra: string; turmaId: string; nome: string }[] = [];
-    for (const ano of anos) {
-      for (const t of turmasPorAno.get(ano) ?? []) {
-        const letra = letraDaTurma(t.name);
-        out.push({ key: `${ano}${letra}`, ano, letra, turmaId: t.id, nome: t.name });
-      }
-    }
-    out.sort((a, b) => a.ano - b.ano || a.letra.localeCompare(b.letra));
-    return out;
-  }, [anos, turmasPorAno]);
+  const salasDisponiveis = useMemo(() => turmas
+    .filter(t => anos.includes(t.school_year))
+    .map(t => ({ key: t.id, nome: t.name })), [anos, turmas]);
 
   useEffect(() => {
-    if (!session || !profile || profile.role !== 'student') {
-      setVerificandoSol(false);
-      return;
-    }
+    if (ocupado || !session || profile?.role !== 'student') return;
     let ativo = true;
-    supabase.from('teacher_requests').select('status').eq('user_id', session.user.id).maybeSingle().then(({ data }) => {
+    supabase.from('teacher_requests').select('status').eq('user_id', session.user.id).maybeSingle().then(({ data, error }) => {
       if (!ativo) return;
-      if (data?.status) navigate('/professor', { replace: true });
-      else setVerificandoSol(false);
+      if (error) setErro('Não foi possível verificar a solicitação. Tente novamente.');
+      else if (data?.status) navigate('/professor', { replace: true });
+      else navigate('/', { replace: true });
     });
-    return () => {
-      ativo = false;
-    };
-  }, [session, profile, navigate]);
+    return () => { ativo = false; };
+  }, [session, profile, navigate, ocupado]);
 
   if (loading) {
     return (
@@ -92,26 +71,13 @@ export default function Professores() {
     );
   }
 
-  // Professor aprovado vai direto ao painel.
-  if (session && profile?.role === 'teacher') return <Navigate to="/professor" replace />;
-  // Quem tem solicitação de professor é levado ao painel ver o status (aguardando/aprovado).
-  if (session && profile && profile.role === 'student' && verificandoSol) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center gap-3 text-slate-500" role="status">
-        <ThinkingOrb state="connecting" size={32} />
-        Carregando…
-      </div>
-    );
-  }
+  if (session && (profileError || profile?.role === 'teacher')) return <Navigate to="/professor" replace />;
+  if (session && profile?.role === 'admin') return <Navigate to="/admin" replace />;
 
   function alternarAno(ano: number) {
-    setAnos((atual) => {
-      const tem = atual.includes(ano);
-      const prox = tem ? atual.filter((a) => a !== ano) : [...atual, ano].sort();
-      // Remove salas de anos desmarcados
-      setSalas((s) => s.filter((key) => prox.some((a) => key.startsWith(String(a)))));
-      return prox;
-    });
+    const prox = anos.includes(ano) ? anos.filter((a) => a !== ano) : [...anos, ano].sort((a, b) => a - b);
+    setAnos(prox);
+    setSalas((selecionadas) => selecionadas.filter((id) => turmas.some((t) => t.id === id && prox.includes(t.school_year))));
   }
 
   function alternarSala(key: string) {
@@ -136,26 +102,25 @@ export default function Professores() {
       setErro(falha);
       return;
     }
-    // O login de professor é só para professores (ou pedido em análise): aluno comum usa o login normal.
     const { data: sess } = await supabase.auth.getSession();
-    const uid = sess.session?.user.id ?? null;
-    if (uid) {
-      const [{ data: perfil }, { data: sol }] = await Promise.all([
-        supabase.from('profiles').select('role').eq('id', uid).maybeSingle(),
-        supabase.from('teacher_requests').select('status').eq('user_id', uid).maybeSingle(),
-      ]);
-      const papel = (perfil as { role?: string } | null)?.role;
-      const estado = (sol as { status?: string } | null)?.status;
-      if (papel === 'student' && estado !== 'pendente' && estado !== 'aprovado') {
-        await supabase.auth.signOut();
-        setOcupado(false);
-        setErro('Esta conta é de aluno. Use o login normal com seu nick.');
-        return;
-      }
+    const uid = sess.session?.user.id;
+    if (!uid) {
+      setErro('Não foi possível confirmar sua sessão. Tente novamente.');
+      setOcupado(false);
+      return;
+    }
+    const [perfil, sol] = await Promise.all([
+      supabase.from('profiles').select('role').eq('id', uid).maybeSingle(),
+      supabase.from('teacher_requests').select('status').eq('user_id', uid).maybeSingle(),
+    ]);
+    if (perfil.error || sol.error || !perfil.data || (perfil.data.role === 'student' && !sol.data)) {
+      await supabase.auth.signOut({ scope: 'local' });
+      setErro(perfil.error || sol.error || !perfil.data ? 'Não foi possível verificar seu acesso.' : 'Esta conta é de aluno. Use o login normal.');
+      setOcupado(false);
+      return;
     }
     setOcupado(false);
-    await refreshProfile();
-    navigate('/professor', { replace: true });
+    navigate(perfil.data.role === 'admin' ? '/admin' : '/professor', { replace: true });
   }
 
   async function criar(e: FormEvent) {
@@ -178,7 +143,7 @@ export default function Professores() {
       return;
     }
     if (anos.length === 0) {
-      setErro('Escolha pelo menos um ano (6º ao 9º).');
+      setErro('Escolha pelo menos um ano.');
       return;
     }
     if (salas.length === 0) {
@@ -187,53 +152,15 @@ export default function Professores() {
     }
     setOcupado(true);
     try {
-      const { error, userId } = await signUpTeacher(nome, email, senha);
-      if (error) {
-        setErro(error);
-        setOcupado(false);
-        return;
-      }
-      // Garante sessão para gravar a solicitação (quando a confirmação de e-mail está desligada, já vem logado).
-      let uid = userId;
-      if (!uid) {
-        const { data } = await supabase.auth.getSession();
-        uid = data.session?.user.id ?? null;
-      }
-      if (!uid) {
-        const falha = await signInTeacher(email, senha);
-        if (falha) {
-          setErro('Conta criada. Confirme seu e-mail e entre para concluir a solicitação.');
-          setOcupado(false);
-          return;
-        }
-        const { data } = await supabase.auth.getSession();
-        uid = data.session?.user.id ?? null;
-      }
-      if (!uid) {
-        setErro('Conta criada, mas não foi possível concluir a solicitação. Entre com seu e-mail e senha.');
-        setOcupado(false);
-        return;
-      }
-      const classIds = salas
-        .map((key) => salasDisponiveis.find((s) => s.key === key)?.turmaId)
-        .filter((v): v is string => !!v);
-      const { error: erroSol } = await supabase.from('teacher_requests').insert({
-        user_id: uid,
-        full_name: nome.trim(),
-        subject: materia.trim(),
-        email_contact: email.trim(),
-        years: anos,
-        class_ids: classIds,
-      });
-      if (erroSol) {
-        setErro('Conta criada, mas não foi possível enviar a solicitação. Entre e tente de novo.');
-        setOcupado(false);
-        return;
-      }
-      // Marca o perfil como concluído para não cair no onboarding de aluno.
-      await supabase.from('profiles').update({ profile_completed_at: new Date().toISOString() }).eq('id', uid);
-      // Vai direto ao painel, que mostra a tela de "aguardando aprovação".
-      navigate('/professor', { replace: true });
+      const { error, confirmed } = await signUpTeacher(nome, email, senha, materia, salas);
+      if (error) setErro(error);
+      else if (!confirmed) {
+        setConfirmacao(true);
+        setModo('entrar');
+        setSenha('');
+      } else navigate('/professor', { replace: true });
+    } catch {
+      setErro('Não foi possível enviar a solicitação. Verifique sua conexão.');
     } finally {
       setOcupado(false);
     }
@@ -293,7 +220,7 @@ export default function Professores() {
                   className={`min-h-11 rounded-xl text-sm font-bold transition ${
                     modo === m
                       ? 'bg-white text-indigo-900 shadow dark:bg-slate-900 dark:text-white'
-                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                      : 'text-slate-600 hover:text-slate-800 dark:text-slate-400'
                   }`}
                 >
                   {m === 'entrar' ? 'Entrar' : 'Pedir acesso'}
@@ -301,6 +228,8 @@ export default function Professores() {
               ))}
             </div>
 
+            {confirmacao && <p role="status" className="mt-4 text-sm">Verifique seu e-mail para confirmar o cadastro e entre para acompanhar a solicitação.</p>}
+            {erroTurmas && modo === 'criar' && <p role="alert">Não foi possível carregar as salas. <button type="button" onClick={() => window.location.reload()} className="underline">Tentar novamente</button></p>}
             {modo === 'entrar' ? (
               <form onSubmit={entrar} className="mt-6 space-y-4" autoComplete="on" noValidate={false}>
                 <div>
@@ -442,7 +371,7 @@ export default function Professores() {
                 <fieldset>
                   <legend className="mb-2 text-sm font-semibold">1 · Anos em que dá aula <span className="text-red-600">*</span></legend>
                   <div className="grid grid-cols-4 gap-2">
-                    {ANOS_FUND2.map((a) => (
+                    {anosDisponiveis(turmas).map((a) => (
                       <button
                         key={a}
                         type="button"
@@ -488,7 +417,7 @@ export default function Professores() {
                             }`}
                           >
                             {ativo && <Check className="size-4" aria-hidden />}
-                            {s.ano}º {s.letra}
+                            {s.nome}
                           </button>
                         );
                       })}

@@ -17,7 +17,8 @@
   --color-azul-claro: #eaf0ff;
   --color-fundo: #f7f8fc;
   --color-tinta: #202a3b;
-  --color-tinta-suave: #737e93;
+  --color-tinta-suave: #55637a;
+  --color-slate-500: #54657b;
   --color-verde: #16a36a;
   --color-laranja: #f59e0b;
   --color-vermelho: #e5484d;
@@ -197,3 +198,12 @@ a {
 }
 .filtros-licoes label { display: grid; flex: 1 1 160px; gap: 4px; font-size: .875rem; font-weight: 600; }
 .filtros-licoes select { min-height: 44px; width: 100%; border: 1px solid #94a3b8; border-radius: 8px; padding-inline: 12px; background: Canvas; color: CanvasText; }
+
+.dark {
+  color-scheme: dark;
+  --color-slate-500: #a3b2c8;
+}
+main, article, li { overflow-wrap: anywhere; }
+select, input, textarea { max-width: 100%; min-width: 0; }
+button:enabled { cursor: pointer; }
+button:disabled { cursor: not-allowed; }

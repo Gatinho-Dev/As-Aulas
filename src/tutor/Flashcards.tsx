@@ -1,3 +1,4 @@
+import { formatDate } from '../lib/datas';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronLeft, ChevronRight, Layers, RotateCcw, Trash2 } from 'lucide-react';
 import Markdown from './Markdown';
@@ -19,11 +20,6 @@ const NIVEIS = ['fácil', 'médio', 'difícil'];
 
 const campo =
   'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950';
-
-function dataCurta(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('pt-BR');
-}
 
 export default function Flashcards({ abrirId }: { abrirId?: string | null } = {}) {
   const [decks, setDecks] = useState<Deck[]>([]);
@@ -341,7 +337,7 @@ export default function Flashcards({ abrirId }: { abrirId?: string | null } = {}
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-slate-900 dark:text-slate-100">{deck.titulo}</p>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {deck.materia || 'Sem matéria'} · {deck.total} cartões · {dataCurta(deck.created_at)}
+                    {deck.materia || 'Sem matéria'} · {deck.total} cartões · {formatDate(deck.created_at)}
                   </p>
                 </div>
                 <button
