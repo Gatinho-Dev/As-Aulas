@@ -1,3 +1,4 @@
+import DisciplinasAdmin from './DisciplinasAdmin';
 import { useFiltros } from '../lib/useFiltros';
 import HistoricoPublicacoes from '../components/HistoricoPublicacoes';
 import { todasPaginas } from '../lib/paginacao';
@@ -42,7 +43,6 @@ type Erros = Record<string, string>;
 
 type TurmaAdmin = { id: string; name: string; school_year: number; shift: string | null; description: string | null; active: boolean };
 type DisciplinaAdmin = { id: string; name: string; color: string; description: string | null; active: boolean };
-type Vinculo = { class_id: string; subject_id: string; teacher_name: string | null; classes: { name: string } | null; subjects: { name: string } | null };
 type AtividadeAdmin = { id: string; updated_at: string; type: AssignmentType; title: string; due_at: string; status: string; classes: { name: string } | null; subjects: { name: string } | null };
 type AvisoAdmin = { id: string; title: string; category: string; importance: string; status: string; published_at: string | null; is_global: boolean; announcement_targets: { class_id: string }[] };
 type PerfilResumo = { display_name: string; username: string | null } | null;
@@ -292,150 +292,6 @@ function TurmasAdmin() {
           )}
         </div>
       </form>
-    </div>
-  );
-}
-
-/* ---------------- Disciplinas ---------------- */
-
-function DisciplinasAdmin() {
-  const [disciplinas, setDisciplinas] = useState<DisciplinaAdmin[] | null>(null);
-  const [vinculos, setVinculos] = useState<Vinculo[]>([]);
-  const [turmas, setTurmas] = useState<TurmaAdmin[]>([]);
-  const [nome, setNome] = useState('');
-  const [cor, setCor] = useState('#3563E9');
-  const [descricao, setDescricao] = useState('');
-  const [turmaId, setTurmaId] = useState('');
-  const [disciplinaId, setDisciplinaId] = useState('');
-  const [professor, setProfessor] = useState('');
-  const [erros, setErros] = useState<Erros>({});
-  const [msg, setMsg] = useState<{ tipo: 'erro' | 'ok'; texto: string } | null>(null);
-
-  async function carregar() {
-    const [d, v, t] = await Promise.all([
-      supabase.from('subjects').select('id, name, color, description, active').order('name'),
-      supabase.from('class_subjects').select('class_id, subject_id, teacher_name, classes(name), subjects(name)'),
-      supabase.from('classes').select('id, name, school_year, shift, description, active').order('name'),
-    ]);
-    if (d.error || v.error || t.error) setMsg({ tipo: 'erro', texto: 'Não foi possível carregar as disciplinas.' });
-    setDisciplinas((d.data ?? []) as DisciplinaAdmin[]);
-    setVinculos((v.data ?? []) as unknown as Vinculo[]);
-    setTurmas((t.data ?? []) as TurmaAdmin[]);
-  }
-
-  useEffect(() => {
-    void carregar();
-  }, []);
-
-  async function criarDisciplina(e: FormEvent) {
-    e.preventDefault();
-    const novos: Erros = {};
-    if (!nome.trim()) novos.nome = 'Informe o nome da disciplina.';
-    if (!/^#[0-9A-Fa-f]{6}$/.test(cor)) novos.cor = 'Escolha uma cor válida.';
-    setErros(novos);
-    if (Object.keys(novos).length) return;
-    const { error } = await supabase.from('subjects').insert({ name: nome.trim(), color: cor, description: descricao.trim() || null });
-    if (error) {
-      setMsg({ tipo: 'erro', texto: mensagemErro(error) });
-      return;
-    }
-    setNome('');
-    setDescricao('');
-    setMsg({ tipo: 'ok', texto: 'Disciplina cadastrada.' });
-    void carregar();
-  }
-
-  async function vincular(e: FormEvent) {
-    e.preventDefault();
-    const novos: Erros = {};
-    if (!turmaId) novos.turma = 'Escolha a turma.';
-    if (!disciplinaId) novos.disciplina = 'Escolha a disciplina.';
-    setErros(novos);
-    if (Object.keys(novos).length) return;
-    const { error } = await supabase.from('class_subjects').insert({
-      class_id: turmaId,
-      subject_id: disciplinaId,
-      teacher_name: professor.trim() || null,
-    });
-    if (error) {
-      setMsg({ tipo: 'erro', texto: mensagemErro(error) });
-      return;
-    }
-    setProfessor('');
-    setMsg({ tipo: 'ok', texto: 'Disciplina vinculada à turma.' });
-    void carregar();
-  }
-
-  async function desvincular(v: Vinculo) {
-    if (!window.confirm(`Remover "${v.subjects?.name}" da turma "${v.classes?.name}"?`)) return;
-    const { error } = await supabase.from('class_subjects').delete().eq('class_id', v.class_id).eq('subject_id', v.subject_id);
-    if (error) setMsg({ tipo: 'erro', texto: 'Não foi possível remover o vínculo. Ele pode estar em uso por atividades.' });
-    else setMsg({ tipo: 'ok', texto: 'Vínculo removido.' });
-    void carregar();
-  }
-
-  return (
-    <div className="space-y-6">
-      {msg && (msg.tipo === 'erro' ? <Aviso>{msg.texto}</Aviso> : <Sucesso>{msg.texto}</Sucesso>)}
-
-      <div className="grid gap-6 md:grid-cols-2">
-        <form onSubmit={criarDisciplina} noValidate className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" aria-labelledby="form-disc">
-          <h2 id="form-disc" className="font-semibold">Nova disciplina</h2>
-          <Campo id="disc-nome" label="Nome" erro={erros.nome}>
-            <input id="disc-nome" value={nome} onChange={(e) => setNome(e.target.value)} className={inputClass} aria-invalid={!!erros.nome} />
-          </Campo>
-          <Campo id="disc-cor" label="Cor" erro={erros.cor}>
-            <input id="disc-cor" type="color" value={cor} onChange={(e) => setCor(e.target.value)} className="h-10 w-20 rounded-lg border border-slate-300 dark:border-slate-700" />
-          </Campo>
-          <div>
-            <label htmlFor="disc-desc" className="mb-1 block text-sm font-medium">Descrição</label>
-            <textarea id="disc-desc" value={descricao} onChange={(e) => setDescricao(e.target.value)} rows={2} maxLength={500} className={inputClass} />
-          </div>
-          <button type="submit" className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-800">Cadastrar disciplina</button>
-        </form>
-
-        <form onSubmit={vincular} noValidate className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900" aria-labelledby="form-vinc">
-          <h2 id="form-vinc" className="font-semibold">Vincular disciplina a uma turma</h2>
-          <Campo id="vinc-turma" label="Turma" erro={erros.turma}>
-            <select id="vinc-turma" value={turmaId} onChange={(e) => setTurmaId(e.target.value)} className={inputClass}>
-              <option value="">Escolha…</option>
-              {turmas.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-          </Campo>
-          <Campo id="vinc-disc" label="Disciplina" erro={erros.disciplina}>
-            <select id="vinc-disc" value={disciplinaId} onChange={(e) => setDisciplinaId(e.target.value)} className={inputClass}>
-              <option value="">Escolha…</option>
-              {(disciplinas ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-          </Campo>
-          <div>
-            <label htmlFor="vinc-prof" className="mb-1 block text-sm font-medium">Professor(a)</label>
-            <input id="vinc-prof" value={professor} onChange={(e) => setProfessor(e.target.value)} maxLength={80} className={inputClass} />
-          </div>
-          <button type="submit" className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-800">Vincular</button>
-        </form>
-      </div>
-
-      <div className="space-y-2">
-        <h2 className="font-semibold">Vínculos atuais</h2>
-        {vinculos.length === 0 ? (
-          <p className="text-sm text-slate-600 dark:text-slate-400">Nenhum vínculo cadastrado.</p>
-        ) : (
-          <ul className="space-y-2">
-            {vinculos.map((v) => (
-              <li key={`${v.class_id}-${v.subject_id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800">
-                <span>
-                  <strong>{v.subjects?.name}</strong> · {v.classes?.name}
-                  {v.teacher_name ? ` · ${v.teacher_name}` : ''}
-                </span>
-                <button type="button" onClick={() => void desvincular(v)} className="rounded-lg border border-slate-300 px-3 py-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
-                  Remover <span className="sr-only">{v.subjects?.name} da turma {v.classes?.name}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
     </div>
   );
 }

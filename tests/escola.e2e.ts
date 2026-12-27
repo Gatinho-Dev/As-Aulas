@@ -93,12 +93,14 @@ async function escola(page: Page, role = 'student', ativo = true, email = 'teste
       is_global: i === 2,
       announcement_targets: i === 2 ? [] : [{ class_id: salas[i].id, classes: salas[i] }],
     })),
-    subjects: materias,
+    subjects: materias.map((d) => ({ ...d, updated_at: agora })),
     classes: salas,
     list_signup_classes: salas,
     turmas_disponiveis: salas,
     teacher_classes: salas.map((classes) => ({ class_id: classes.id, teacher_id: 'eu', classes })),
     class_subjects: salas.map((c, i) => ({
+      id: 'vinculo-' + i,
+      teacher_name: null,
       class_id: c.id,
       subject_id: materias[i].id,
       subjects: materias[i],
@@ -161,6 +163,38 @@ async function escola(page: Page, role = 'student', ativo = true, email = 'teste
             classes: salas.find((s) => s.id === corpo.p_destino),
           });
         return route.fulfill({ json: null });
+      }
+      if (tabela === 'class_subjects') {
+        if (req.method() === 'POST') {
+          for (const novo of Array.isArray(corpo) ? corpo : [corpo]) {
+            dados.class_subjects.push({
+              id: 'vinculo-' + dados.class_subjects.length,
+              teacher_name: null,
+              classes: salas.find((c) => c.id === novo.class_id),
+              subjects: dados.subjects.find((d) => d.id === novo.subject_id),
+              ...novo,
+            });
+          }
+        } else {
+          const vinculo = dados.class_subjects.find((v) => v.id === params.get('id')?.slice(3));
+          if (
+            params.get('teacher_name') !== (vinculo.teacher_name === null ? 'is.null' : 'eq.' + vinculo.teacher_name)
+          ) {
+            return route.fulfill({ status: 406, json: { code: 'PGRST116', message: 'Sem alteração' } });
+          }
+          if (req.method() === 'DELETE') dados.class_subjects = dados.class_subjects.filter((v) => v !== vinculo);
+          else Object.assign(vinculo, corpo);
+        }
+        return route.fulfill({ json: { id: 'ok' } });
+      }
+      if (tabela === 'subjects') {
+        if (req.method() === 'PATCH')
+          Object.assign(
+            dados.subjects.find((d) => d.id === params.get('id')?.slice(3)),
+            corpo,
+          );
+        else dados.subjects.push({ ...corpo, id: 'nova', updated_at: agora, active: true });
+        return route.fulfill({ json: { id: 'ok' } });
       }
       if (tabela === 'user_goals') {
         if (req.method() === 'POST') dados.user_goals.unshift({ id: 'nova', status: 'em_andamento', ...corpo });
@@ -985,5 +1019,56 @@ test('o modelo de grade mantém a origem e exige revisão antes de publicar no d
   expect(escrita[0].corpo.grade[0].dias[1].professor).toBe('');
   expect(dados.class_schedules[0].grade[0].dias[0].professor).toBe('Joana');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(350);
+  expect(erros).toEqual([]);
+});
+
+test('a direção edita a disciplina, corrige o professor e copia só as matérias ausentes', async ({ page }) => {
+  const { dados, erros, gravacoes } = await escola(page, 'admin');
+  dados.class_subjects.push({
+    ...dados.class_subjects[1],
+    id: 'vinculo-2',
+    class_id: 'a',
+    classes: salas[0],
+    teacher_name: 'Lúcia',
+  });
+  dados.class_subjects[1].teacher_name = 'Felipe';
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.goto('/admin?aba=disciplinas');
+  await page.getByLabel('Criar ou editar disciplina').selectOption('mat');
+  await page.getByLabel('Nome da disciplina').fill('Matemática aplicada');
+  await page.getByRole('button', { name: 'Salvar disciplina' }).click();
+  await expect(page.getByText('Disciplina atualizada.')).toBeVisible();
+  await page.getByLabel('Turma de destino').selectOption('a');
+  await page.getByRole('button', { name: 'Editar professor de Matemática aplicada' }).click();
+  await page.getByLabel('Professor de Matemática aplicada').fill('Marina');
+  await page.getByRole('button', { name: 'Salvar professor' }).click();
+  await expect(page.getByText('Marina', { exact: true })).toBeVisible();
+  await page.getByLabel('Turma de destino').selectOption('b');
+  await page.getByText('Copiar disciplinas de outra turma').click();
+  await page.getByLabel('Turma de origem').selectOption('a');
+  const adicionar = page.getByRole('button', { name: 'Adicionar 1 disciplina em 7º ano B' });
+  await expect(adicionar).toBeVisible();
+  expect(dados.class_subjects).toHaveLength(3);
+  await adicionar.click();
+  await expect(page.getByText('Vínculos de 7º ano B (2)')).toBeVisible();
+  await expect(page.getByText('Felipe', { exact: true })).toBeVisible();
+  await expect(page.getByText('Professor não informado')).toBeVisible();
+  expect(dados.class_subjects[0].teacher_name).toBe('Marina');
+  expect(dados.class_subjects[2].teacher_name).toBe('Lúcia');
+  expect(gravacoes.at(-1)).toEqual({ tabela: 'class_subjects', corpo: [{ class_id: 'b', subject_id: 'mat' }] });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  expect(erros).toEqual([]);
+});
+
+test('uma edição de professor desatualizada preserva o nome salvo pela outra pessoa', async ({ page }) => {
+  const { dados, erros } = await escola(page, 'admin');
+  await page.goto('/admin?aba=disciplinas');
+  await page.getByLabel('Turma de destino').selectOption('a');
+  await page.getByRole('button', { name: 'Editar professor de Matemática' }).click();
+  await page.getByLabel('Professor de Matemática').fill('Lucas');
+  dados.class_subjects[0].teacher_name = 'Júlia';
+  await page.getByRole('button', { name: 'Salvar professor' }).click();
+  await expect(page.getByRole('alert')).toContainText('Outra pessoa alterou');
+  expect(dados.class_subjects[0].teacher_name).toBe('Júlia');
   expect(erros).toEqual([]);
 });

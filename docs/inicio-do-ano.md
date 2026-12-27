@@ -33,11 +33,13 @@ Para salas com informações restritas aos alunos matriculados, ative a aprovaç
 
 ## 4. Organizar as aulas
 
-- [ ] Em **Disciplinas**, cadastre as matérias, associe cada uma às salas corretas e confira o professor responsável.
-- [ ] Em **Horários**, escolha uma sala, preencha as aulas e os intervalos em ordem e salve a grade. Confira o resultado em **Meu Horário** com uma conta daquela sala. Revise também a grade inicial do 6º D.
+- [ ] Em **Disciplinas**, cadastre ou edite as matérias e confira a **Turma de destino**. Para reaproveitar uma lista, escolha **Copiar disciplinas de outra turma** e revise os nomes antes de adicionar. Só entram as disciplinas ativas que faltam. Use **Editar professor** para corrigir o nome exibido em uma turma.
+- [ ] Em **Horários**, preencha a grade ou escolha **Usar a grade de outra turma**. O modelo copia os horários e os intervalos. As disciplinas são opcionais na cópia. Confira as aulas e os professores antes de salvar. Revise a grade inicial do 6º D e abra **Meu Horário** com uma conta da turma.
 - [ ] Em **Professores**, confirme a identidade, a disciplina e as salas de cada solicitante antes de aceitar. Revise os vínculos após qualquer troca de turma. Quem está aguardando pode usar **Verificar aprovação** na área docente.
 - [ ] Em **Representantes**, designe apenas os alunos autorizados para cada turma.
 - [ ] Em **Eventos**, registre as datas oficiais. Confira o público, o local e os horários antes de publicar. Se precisar cancelar, o registro ficará disponível para consulta e reativação antes do início.
+
+O cadastro de uma disciplina é compartilhado entre as turmas. Alterar seu nome afeta todas elas. Os nomes dos professores nos horários e nas disciplinas são independentes e não concedem acesso ao painel docente. As cópias mantêm a turma de origem intacta e deixam os novos nomes dos professores em branco.
 
 ## 5. Fazer o ensaio final
 
@@ -47,7 +49,7 @@ Use uma turma de homologação e dois alunos de salas diferentes. Avisos e event
 2. Conclua uma atividade na conta do primeiro aluno. Confirme que o progresso do outro aluno não mudou.
 3. Envie um aviso para uma turma e outro para toda a escola. Abra os dois pelo sino e verifique o contador de não lidas.
 4. Altere o prazo de uma atividade e o local de um evento. Confira os detalhes e teste o cancelamento do evento.
-5. No celular, teste a navegação pelo menu **Mais**, o tema escuro e a busca. Confira o filtro **Ano da entrega** e o resumo de desempenho de 2027.
+5. No celular, teste o menu **Mais** e o tema escuro. Busque um evento sem usar acentos e confira se **Voltar à busca** leva ao mesmo resultado. Confira o filtro **Ano da entrega** e o resumo de desempenho de 2027.
 6. Saia da conta, recarregue uma página interna e confirme que os dados pessoais anteriores não aparecem.
 
 Se algo falhar, anote a tela, a operação, a data e o navegador. Ao compartilhar capturas de tela, oculte nomes, fotos e outros dados pessoais. Nunca envie senhas para diagnóstico.
