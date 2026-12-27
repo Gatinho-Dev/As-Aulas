@@ -1,25 +1,39 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { DIAS, MATERIAS, type Linha } from '../data/horario6D';
-import { gradeValida, numerarAulas, separarHorario, validarHorarios } from '../lib/grade';
+import { gradeValida, modeloDeGrade, numerarAulas, separarHorario, validarHorarios } from '../lib/grade';
 import { supabase } from '../lib/supabase';
 import ErroDados from '../components/ErroDados';
 import { inputClass } from './Login';
 
-type Sala = { id: string; name: string };
+type Sala = { id: string; name: string; active: boolean };
 
-export default function HorariosAdmin() {
+export default function HorariosAdmin({
+  alterado,
+  setAlterado,
+}: {
+  alterado: boolean;
+  setAlterado: (v: boolean) => void;
+}) {
   const [salas, setSalas] = useState<Sala[]>([]);
   const [id, setId] = useState('');
   const [erro, setErro] = useState(false);
-  const [alterado, setAlterado] = useState(false);
   const [ocupado, setOcupado] = useState(false);
+
+  useEffect(() => {
+    if (!alterado) return;
+    const avisar = (evento: BeforeUnloadEvent) => {
+      evento.preventDefault();
+      evento.returnValue = true;
+    };
+    window.addEventListener('beforeunload', avisar);
+    return () => window.removeEventListener('beforeunload', avisar);
+  }, [alterado]);
 
   useEffect(() => {
     let ativo = true;
     supabase
       .from('classes')
-      .select('id, name')
-      .eq('active', true)
+      .select('id, name, active')
       .order('name')
       .then(({ data, error }) => {
         if (!ativo) return;
@@ -48,16 +62,19 @@ export default function HorariosAdmin() {
           }}
         >
           <option value="">Selecione uma turma</option>
-          {salas.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
+          {salas
+            .filter((s) => s.active)
+            .map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
         </select>
       </label>
       {id && (
         <Editor
           key={id}
+          origens={salas.filter((s) => s.id !== id)}
           sala={salas.find((s) => s.id === id)!}
           ocupado={ocupado}
           setOcupado={setOcupado}
@@ -70,11 +87,13 @@ export default function HorariosAdmin() {
 
 function Editor({
   sala,
+  origens,
   ocupado,
   setOcupado,
   setAlterado,
 }: {
   sala: Sala;
+  origens: Sala[];
   ocupado: boolean;
   setOcupado: (v: boolean) => void;
   setAlterado: (v: boolean) => void;
@@ -83,6 +102,9 @@ function Editor({
   const [versao, setVersao] = useState<string | null>(null);
   const [erro, setErro] = useState('');
   const [salvo, setSalvo] = useState(false);
+  const [origem, setOrigem] = useState('');
+  const [incluirDisciplinas, setIncluirDisciplinas] = useState(false);
+  const [avisoModelo, setAvisoModelo] = useState('');
 
   useEffect(() => {
     let ativo = true;
@@ -107,9 +129,33 @@ function Editor({
 
   function alterar(linhas: Linha[]) {
     setGrade(linhas);
+    setAvisoModelo('');
     setAlterado(true);
     setSalvo(false);
     setErro('');
+  }
+
+  async function carregarModelo() {
+    if (!origem || !grade || ocupado || origem === sala.id) return;
+    setAvisoModelo('');
+    if (
+      grade.length &&
+      !window.confirm('Substituir a grade que está na tela? A alteração só será publicada depois de salvar.')
+    )
+      return;
+    setOcupado(true);
+    const { data, error } = await supabase.from('class_schedules').select('grade').eq('class_id', origem).maybeSingle();
+    setOcupado(false);
+    if (error || !gradeValida(data?.grade)) {
+      setAvisoModelo(
+        error
+          ? 'Não foi possível buscar a grade. Tente novamente.'
+          : 'A turma escolhida não tem uma grade válida. Selecione outra.',
+      );
+      return;
+    }
+    alterar(modeloDeGrade(data.grade, incluirDisciplinas));
+    setAvisoModelo('Modelo carregado. Revise as aulas e salve para publicar em ' + sala.name + '.');
   }
 
   function adicionar(tipo: Linha['tipo']) {
@@ -140,6 +186,8 @@ function Editor({
       setErro('Não foi possível salvar. Confira sua conexão e se outra pessoa já alterou a grade.');
       return;
     }
+    setErro('');
+    setAvisoModelo('');
     setVersao(data.updated_at);
     setGrade(linhas);
     setAlterado(false);
@@ -152,6 +200,52 @@ function Editor({
       <p className="text-sm">
         Os horários valem de segunda a sexta. Informe a disciplina ou sigla em cada dia. O professor é opcional.
       </p>
+      {origens.length > 0 && (
+        <details className="min-w-0 rounded-xl border border-slate-300 p-4 text-sm dark:border-slate-700">
+          <summary className="cursor-pointer font-semibold text-indigo-800 dark:text-indigo-300">
+            Usar a grade de outra turma
+          </summary>
+          <fieldset disabled={ocupado} className="mt-3 min-w-0 space-y-3">
+            <p>Copie os horários e intervalos para um rascunho. Os nomes dos professores ficam em branco.</p>
+            <label className="block max-w-sm font-medium">
+              Turma de origem
+              <select
+                value={origem}
+                onChange={(e) => {
+                  setOrigem(e.target.value);
+                  setAvisoModelo('');
+                }}
+                className={inputClass}
+              >
+                <option value="">Selecione uma turma</option>
+                {origens.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {s.active ? '' : ' (inativa)'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={incluirDisciplinas}
+                onChange={(e) => setIncluirDisciplinas(e.target.checked)}
+              />
+              Incluir as disciplinas da grade
+            </label>
+            <button
+              type="button"
+              disabled={!origem}
+              onClick={carregarModelo}
+              className="min-h-11 rounded-lg border border-slate-300 px-3 font-semibold disabled:opacity-60 dark:border-slate-700"
+            >
+              Carregar modelo
+            </button>
+            {avisoModelo && <p role="status">{avisoModelo}</p>}
+          </fieldset>
+        </details>
+      )}
       <datalist id="materias-grade">
         {Object.entries(MATERIAS).map(([sigla, m]) => (
           <option key={sigla} value={sigla}>

@@ -84,6 +84,7 @@ function Sucesso({ children }: { children: ReactNode }) {
 export default function Admin() {
   const { profile, session } = useAuth();
   const {parametros, alterar} = useFiltros();
+  const [gradeAlterada, setGradeAlterada] = useState(false);
   const aba = ABAS.find(a => a.id === parametros.get('aba'))?.id ?? 'turmas';
 
   if (!profile) return <p role="status">Carregando…</p>;
@@ -109,7 +110,12 @@ export default function Admin() {
             role="tab"
             type="button"
             aria-selected={aba === a.id}
-            onClick={() => alterar('aba', a.id)}
+            onClick={() => {
+              if (a.id === aba) return;
+              if (aba === 'horarios' && gradeAlterada && !window.confirm('Descartar as alterações da grade e mudar de seção?')) return;
+              setGradeAlterada(false);
+              alterar('aba', a.id);
+            }}
             className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
               aba === a.id
                 ? 'border-indigo-700 text-indigo-900 dark:border-indigo-300 dark:text-indigo-200'
@@ -125,7 +131,7 @@ export default function Admin() {
       {aba === 'matriculas' && <MatriculasAdmin />}
       {aba === 'disciplinas' && <DisciplinasAdmin />}
       {aba === 'eventos' && <EventosAdmin autorId={autorId} />}
-      {aba === 'horarios' && <HorariosAdmin />}
+      {aba === 'horarios' && <HorariosAdmin alterado={gradeAlterada} setAlterado={setGradeAlterada} />}
       {aba === 'representantes' && <RepresentantesAdmin />}
       {aba === 'atividades' && <AtividadesAdmin autorId={autorId} />}
       {aba === 'avisos' && <AvisosAdmin autorId={autorId} />}

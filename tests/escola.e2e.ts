@@ -947,3 +947,43 @@ test('a busca sem acento no celular abre a disciplina de outra turma, o evento e
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   expect(erros).toEqual([]);
 });
+
+test('o modelo de grade mantém a origem e exige revisão antes de publicar no destino', async ({ page }) => {
+  const { dados, gravacoes, erros } = await escola(page, 'admin');
+  const dias = Array.from({ length: 5 }, () => ({ materia: 'Ciências', professor: 'Joana' }));
+  dados.class_schedules = [
+    {
+      class_id: 'a',
+      grade: [
+        { tipo: 'aula', numero: 1, horario: '07:15–08:00', dias },
+        { tipo: 'intervalo', horario: '08:00–08:15' },
+      ],
+    },
+  ];
+  await page.setViewportSize({ width: 350, height: 800 });
+  await page.goto('/admin?aba=horarios');
+  await page.getByRole('combobox', { name: 'Turma', exact: true }).selectOption('b');
+  await page.getByText('Usar a grade de outra turma').click();
+  await page.getByLabel('Turma de origem').selectOption('a');
+  await page.getByLabel('Incluir as disciplinas da grade').check();
+  await page.getByRole('button', { name: 'Carregar modelo' }).click();
+  await expect(page.getByText(/Modelo carregado/)).toBeVisible();
+  await expect(page.getByLabel('Disciplina de Segunda-feira')).toHaveValue('Ciências');
+  await expect(page.getByLabel('Professor de Segunda-feira')).toHaveValue('');
+  await expect(page.getByLabel('Início', { exact: true }).first()).toHaveValue('07:15');
+  expect(gravacoes.filter((g) => g.tabela === 'class_schedules')).toHaveLength(0);
+  page.once('dialog', (d) => d.dismiss());
+  await page.getByRole('tab', { name: 'Turmas', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Horários' })).toHaveAttribute('aria-selected', 'true');
+  await page.getByLabel('Professor de Segunda-feira').fill('Fernando');
+  await page.getByText('Salvar grade de 7º ano B').click();
+  await expect(page.getByText('Grade de 7º ano B atualizada.')).toBeVisible();
+  const escrita = gravacoes.filter((g) => g.tabela === 'class_schedules');
+  expect(escrita).toHaveLength(1);
+  expect(escrita[0].corpo.class_id).toBe('b');
+  expect(escrita[0].corpo.grade[0].dias[0]).toEqual({ materia: 'Ciências', professor: 'Fernando' });
+  expect(escrita[0].corpo.grade[0].dias[1].professor).toBe('');
+  expect(dados.class_schedules[0].grade[0].dias[0].professor).toBe('Joana');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(350);
+  expect(erros).toEqual([]);
+});

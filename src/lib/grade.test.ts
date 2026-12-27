@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GRADE, type Linha } from '../data/horario6D';
-import { gradeValida, numerarAulas, validarHorarios } from './grade';
+import { gradeValida, modeloDeGrade, numerarAulas, validarHorarios } from './grade';
 
 describe('grade semanal', () => {
   it('continua lendo as grades antigas', () => {
@@ -34,5 +34,25 @@ describe('grade semanal', () => {
     ];
     expect(validarHorarios(grade)).toContain('Segunda-feira');
     expect(validarHorarios([])).toContain('aula');
+  });
+});
+
+describe('modelos de grade', () => {
+  it('mantém horários e intervalos sem reaproveitar automaticamente os professores ou disciplinas', () => {
+    const modelo = modeloDeGrade(GRADE, false);
+    expect(modelo.map((l) => [l.tipo, l.horario])).toEqual(GRADE.map((l) => [l.tipo, l.horario]));
+    expect(modelo.filter((l) => l.tipo === 'aula').every((l) => l.dias.every((d) => !d.professor && !d.materia))).toBe(
+      true,
+    );
+    expect(validarHorarios(modelo)).toMatch(/disciplina/);
+  });
+  it('permite incluir as matérias em um rascunho independente da origem', () => {
+    const modelo = modeloDeGrade(GRADE, true);
+    expect(validarHorarios(modelo)).toBeNull();
+    const aula = modelo.find((l) => l.tipo === 'aula')!;
+    const original = GRADE.find((l) => l.tipo === 'aula')!;
+    expect(aula.dias[0]).toEqual({ materia: original.dias[0].materia, professor: '' });
+    aula.dias[0].materia = 'Outra';
+    expect(original.dias[0].materia).not.toBe('Outra');
   });
 });

@@ -55,3 +55,15 @@ export function numerarAulas(grade: Linha[]): Linha[] {
         };
   });
 }
+
+// O modelo nunca vincula docentes. Os nomes precisam ser conferidos no destino.
+export function modeloDeGrade(grade: Linha[], incluirDisciplinas: boolean): Linha[] {
+  return grade.map((linha) =>
+    linha.tipo === 'intervalo'
+      ? { ...linha }
+      : {
+          ...linha,
+          dias: linha.dias.map(({ materia }) => ({ materia: incluirDisciplinas ? materia : '', professor: '' })),
+        },
+  );
+}
