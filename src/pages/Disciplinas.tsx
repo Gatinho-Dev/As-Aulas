@@ -1,6 +1,7 @@
+import { todasPaginas } from '../lib/paginacao';
 import ErroDados from '../components/ErroDados';
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useTurmaPrincipal } from '../lib/useTurmaPrincipal';
 import { inputClass } from './Login';
@@ -14,24 +15,36 @@ type Vinculo = {
 };
 
 export default function Disciplinas() {
+  const [params] = useSearchParams();
+  const disciplinaId = params.get('disciplina');
   const [vinculos, setVinculos] = useState<Vinculo[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [escolhaTurma, setTurmaFiltro] = useState<string | null>(null);
   const { principalId, principal, minhasTurmas, carregando, erro: erroTurma } = useTurmaPrincipal();
-  const turmaFiltro = escolhaTurma ?? principalId ?? '';
+  const turmaFiltro = escolhaTurma ?? (disciplinaId ? '' : (principalId ?? ''));
 
   useEffect(() => {
-    void (async () => {
-      const { data, error } = await supabase
+    const pedido = new AbortController();
+    todasPaginas((inicio, fim) =>
+      supabase
         .from('class_subjects')
-        .select('class_id, teacher_name, subjects(id, name, color, description), classes(name, school_year)');
-      if (error) {
-        setErro('Não foi possível carregar as disciplinas. Verifique sua conexão e tente novamente.');
-        setVinculos([]);
-        return;
-      }
-      setVinculos((data ?? []) as unknown as Vinculo[]);
-    })();
+        .select('class_id, teacher_name, subjects!inner(id, name, color, description), classes(name, school_year)', {
+          count: 'exact',
+        })
+        .eq('subjects.active', true)
+        .order('class_id')
+        .order('subject_id')
+        .range(inicio, fim)
+        .abortSignal(pedido.signal),
+    )
+      .then((dados) => {
+        if (!pedido.signal.aborted) setVinculos(dados as unknown as Vinculo[]);
+      })
+      .catch(() => {
+        if (!pedido.signal.aborted)
+          setErro('Não foi possível carregar as disciplinas. Verifique sua conexão e tente novamente.');
+      });
+    return () => pedido.abort();
   }, []);
 
   const turmas = useMemo(() => {
@@ -44,8 +57,11 @@ export default function Disciplinas() {
   }, [minhasTurmas, vinculos]);
 
   const visiveis = useMemo(
-    () => (vinculos ?? []).filter((v) => !turmaFiltro || v.class_id === turmaFiltro),
-    [vinculos, turmaFiltro],
+    () =>
+      (vinculos ?? []).filter(
+        (v) => (!disciplinaId || v.subjects?.id === disciplinaId) && (!turmaFiltro || v.class_id === turmaFiltro),
+      ),
+    [vinculos, turmaFiltro, disciplinaId],
   );
 
   if (erroTurma || erro) return <ErroDados mensagem={erroTurma || erro!} />;
@@ -57,7 +73,16 @@ export default function Disciplinas() {
           Disciplinas
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">Matérias de cada turma e seus professores.</p>
-        {principal && (
+        {disciplinaId && (
+          <Link
+            to="/disciplinas"
+            onClick={() => setTurmaFiltro(null)}
+            className="inline-flex min-h-11 items-center text-sm font-semibold text-indigo-800 hover:underline dark:text-indigo-300"
+          >
+            Ver todas as disciplinas
+          </Link>
+        )}
+        {principal && !disciplinaId && (
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400" role="status">
             Turma principal: <strong>{principal.name}</strong>.{' '}
             <Link to="/turmas" className="font-medium text-indigo-800 hover:underline dark:text-indigo-300">
@@ -103,14 +128,25 @@ export default function Disciplinas() {
               className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="flex items-center gap-2">
-                <span className="size-3 rounded-full" style={{ background: v.subjects?.color ?? '#737E93' }} aria-hidden="true" />
+                <span
+                  className="size-3 rounded-full"
+                  style={{ background: v.subjects?.color ?? '#737E93' }}
+                  aria-hidden="true"
+                />
                 <h2 className="font-semibold">{v.subjects?.name}</h2>
               </div>
-              {v.teacher_name && <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Professor(a): {v.teacher_name}</p>}
-              {v.subjects?.description && <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">{v.subjects.description}</p>}
-              <p className="mt-2 text-xs text-slate-500">
+              {v.teacher_name && (
+                <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Professor(a): {v.teacher_name}</p>
+              )}
+              {v.subjects?.description && (
+                <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">{v.subjects.description}</p>
+              )}
+              <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
                 Turma:{' '}
-                <Link to={`/turmas/${v.class_id}`} className="font-medium text-indigo-800 hover:underline dark:text-indigo-300">
+                <Link
+                  to={`/turmas/${v.class_id}`}
+                  className="font-medium text-indigo-800 hover:underline dark:text-indigo-300"
+                >
                   {v.classes?.name ?? 'Ver turma'}
                 </Link>
               </p>

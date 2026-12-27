@@ -1,16 +1,9 @@
+import { textoComparavel } from '../lib/busca';
 import { useMemo, useState, type ReactNode } from 'react';
 
 const POR_PAGINA = 12;
 
 type Publicacao = { id: string; title: string; status: string };
-function textoComparavel(valor: string) {
-  return valor
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLocaleLowerCase('pt-BR')
-    .trim();
-}
-
 export default function HistoricoPublicacoes<T extends Publicacao>({
   itens,
   tipo,

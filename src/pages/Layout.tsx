@@ -1,3 +1,4 @@
+import { LIMITE_BUSCA, termoBusca } from '../lib/busca';
 import { nestaAba } from '../lib/armazenamento';
 import { lazy, Suspense, useEffect, useState, type ComponentType, type FormEvent } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -113,6 +114,7 @@ export default function Layout() {
   const tutorialSempreVisivel = profile?.tutorial_sempre_visivel === true;
 
   const detalhe = location.pathname === '/calendario' ? new URLSearchParams(location.search).get('evento')
+    : location.pathname === '/busca' ? new URLSearchParams(location.search).get('q')
     : location.pathname === '/avisos' ? new URLSearchParams(location.search).get('aviso') : null;
   useEffect(() => {
     setMaisAberto(false);
@@ -319,6 +321,15 @@ export default function Layout() {
         </header>
 
         <main id="principal" tabIndex={-1} className="mx-auto w-full max-w-5xl flex-1 px-4 py-5 pb-32 sm:px-6 md:px-8 md:py-8 md:pb-10" style={{ paddingBottom: 'calc(8rem + env(safe-area-inset-bottom))' }}>
+          {typeof location.state?.busca === 'string' && location.state.busca.startsWith('?') && (
+            <Link
+              to={'/busca' + location.state.busca}
+              state={{ voltarItem: location.state.resultado }}
+              className="mb-3 inline-flex min-h-11 items-center text-sm font-semibold text-indigo-800 hover:underline dark:text-indigo-300"
+            >
+              ← Voltar à busca
+            </Link>
+          )}
           <LimiteErro key={location.pathname}>
             <Suspense fallback={<p role="status" className="py-8">Carregando…</p>}>
               <Outlet />
@@ -431,31 +442,55 @@ export default function Layout() {
 
 function BuscaForm() {
   const navigate = useNavigate();
-  const [termo, setTermo] = useState('');
+  const { pathname, search } = useLocation();
+  const consulta = pathname === '/busca' ? termoBusca(new URLSearchParams(search).get('q') ?? '') : '';
+  const [termo, setTermo] = useState(consulta);
+
+  useEffect(() => {
+    setTermo(consulta);
+  }, [consulta]);
 
   function enviar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const q = termo.trim();
-    if (q.length < 2) return;
-    navigate(`/busca?q=${encodeURIComponent(q)}`);
-    setTermo('');
+    const q = termoBusca(termo);
+    const campo = e.currentTarget.elements.namedItem('busca') as HTMLInputElement;
+    if (q.length < 2) {
+      campo.setCustomValidity('Digite pelo menos 2 caracteres para buscar.');
+      campo.reportValidity();
+      return;
+    }
+    campo.blur();
+    setTermo(q);
+    navigate('/busca?q=' + encodeURIComponent(q));
   }
 
   return (
     <form role="search" onSubmit={enviar} className="relative order-last w-full min-w-0 md:order-none md:w-auto md:max-w-xs md:flex-1">
       <label htmlFor="busca-global" className="sr-only">
-        Buscar atividades, avisos, turmas e disciplinas
+        Buscar atividades, avisos, eventos, turmas e disciplinas
       </label>
-      <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-slate-500" aria-hidden />
       <input
         id="busca-global"
+        name="busca"
         type="search"
+        maxLength={LIMITE_BUSCA}
         value={termo}
-        onChange={(e) => setTermo(e.target.value)}
+        onChange={(e) => {
+          e.target.setCustomValidity('');
+          setTermo(e.target.value);
+        }}
         placeholder="Buscar lições, avisos, turmas…"
         enterKeyHint="search"
-        className="min-h-11 w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+        className="min-h-11 w-full rounded-xl border border-slate-300 bg-white py-2 pl-3 pr-12 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
       />
+      <button
+        type="submit"
+        aria-label="Pesquisar"
+        title="Pesquisar"
+        className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-xl text-indigo-700 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950"
+      >
+        <Search className="size-5" aria-hidden />
+      </button>
     </form>
   );
 }

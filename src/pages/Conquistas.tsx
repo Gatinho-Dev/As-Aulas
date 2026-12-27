@@ -1,3 +1,4 @@
+import { textoComparavel } from '../lib/busca';
 import { dayKey, formatDate } from './assignmentUtils';
 import { useEffect, useState } from 'react';
 import ErroDados from '../components/ErroDados';
@@ -179,14 +180,14 @@ export default function Conquistas() {
     );
 
   const desbloqueadas = new Map(dados.conquistas.map((c) => [c.achievement_code, c.unlocked_at]));
-  const termo = busca.trim().toLowerCase();
+  const termo = textoComparavel(busca);
   const lista = Object.entries(CATALOGO).filter(([codigo, c]) => {
     const estado = desbloqueadas.has(codigo);
     if (filtro === 'desbloqueadas' && !estado) return false;
     if (filtro === 'bloqueadas' && estado) return false;
     if (filtro !== 'todas' && filtro !== 'desbloqueadas' && filtro !== 'bloqueadas' && c.categoria !== filtro)
       return false;
-    return !termo || c.nome.toLowerCase().includes(termo) || c.descricao.toLowerCase().includes(termo);
+    return !termo || textoComparavel(c.nome).includes(termo) || textoComparavel(c.descricao).includes(termo);
   });
   const metasConcluidas = dados.metas.filter((m) => m.status === 'concluida').length;
   const metasEmAndamento = dados.metas.filter((m) => m.status === 'em_andamento').length;

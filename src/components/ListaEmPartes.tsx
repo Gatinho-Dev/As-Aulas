@@ -27,7 +27,7 @@ export default function ListaEmPartes<T extends { id: string }>({
   const lista = useRef<HTMLUListElement>(null);
   const proximo = useRef<number | null>(null);
   useLayoutEffect(() => {
-    const retorno = state?.voltarAtividade;
+    const retorno = state?.voltarItem ?? state?.voltarAtividade;
     const expandindo = proximo.current !== null;
     if (!expandindo && (!retorno || ultimoRetorno.current === key)) return;
     const posicao = proximo.current ?? itens.findIndex((i) => i.id === retorno);

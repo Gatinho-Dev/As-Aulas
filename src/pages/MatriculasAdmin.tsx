@@ -1,3 +1,4 @@
+import { textoComparavel } from '../lib/busca';
 import { useEffect, useState } from 'react';
 import ErroDados from '../components/ErroDados';
 import { todasPaginas } from '../lib/paginacao';
@@ -161,12 +162,12 @@ export default function MatriculasAdmin() {
   const atual = turmas.find((t) => t.id === id);
   const pendentes = registros.filter((m) => m.membership_status === 'pendente');
   const sala = registros.filter((m) => m.class_id === id);
-  const busca = termo.trim().toLocaleLowerCase('pt-BR');
+  const busca = textoComparavel(termo);
   const visiveis = sala
     .filter(
       (m) =>
         (!situacao || situacao === m.membership_status) &&
-        (m.profiles.display_name + ' ' + (m.profiles.username ?? '')).toLocaleLowerCase('pt-BR').includes(busca),
+        textoComparavel(m.profiles.display_name + ' ' + (m.profiles.username ?? '')).includes(busca),
     )
     .sort(
       (a, b) =>

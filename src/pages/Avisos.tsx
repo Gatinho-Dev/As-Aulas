@@ -1,3 +1,4 @@
+import { textoComparavel } from '../lib/busca';
 import ListaEmPartes from '../components/ListaEmPartes';
 import { linkWeb } from '../lib/links';
 import { carregarAvisos, type Aviso } from '../lib/avisos';
@@ -55,12 +56,12 @@ export default function Avisos() {
   }, [minhasTurmas, avisos]);
 
   const filtrados = useMemo(() => {
-    const termo = busca.trim().toLocaleLowerCase('pt-BR');
+    const termo = textoComparavel(busca);
     return (avisos ?? []).filter((a) => {
       if (alvo) return a.id === alvo;
       if (categoria && a.category !== categoria) return false;
       if (!avisoDaTurma(a, turma)) return false;
-      if (termo && !`${a.title} ${a.body}`.toLocaleLowerCase('pt-BR').includes(termo)) return false;
+      if (termo && !textoComparavel(`${a.title} ${a.body}`).includes(termo)) return false;
       return true;
     });
   }, [avisos, busca, categoria, turma, alvo]);

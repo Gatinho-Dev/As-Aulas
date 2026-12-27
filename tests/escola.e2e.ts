@@ -191,6 +191,10 @@ async function escola(page: Page, role = 'student', ativo = true, email = 'teste
     }
     let rows = dados[tabela] ?? [];
     for (const [key, val] of params) {
+      if (val.startsWith('imatch.')) {
+        const filtro = new RegExp(val.slice(7), 'iu');
+        rows = rows.filter((r) => filtro.test(r[key]));
+      }
       if (val === 'is.null') rows = rows.filter((r) => r[key] == null);
       if (val.startsWith('eq.'))
         rows = rows.filter((r) => String(key.split('.').reduce((v, k) => v?.[k], r)) === val.slice(3));
@@ -891,5 +895,55 @@ test('docente consulta o resultado de uma aprovação na mesma sessão', async (
   dados.teacher_requests[0].status = 'aprovado';
   await page.getByRole('button', { name: 'Verificar aprovação' }).click();
   await expect(page.getByText('Planejamento de Ana')).toBeVisible();
+  expect(erros).toEqual([]);
+});
+
+test('a busca acessa mais de mil títulos sem perder o ponto de retorno', async ({ page }) => {
+  const { dados, erros } = await escola(page);
+  dados.assignments = Array.from({ length: 1003 }, (_, i) =>
+    tarefa('Estudo' + i + ' de frações', 'licao_casa', '2027-02-03T14:00:00Z'),
+  );
+  await page.goto('/busca?q=fracoes');
+  await expect(page.getByText('1003 resultados para “fracoes”.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Atividades' }).getByRole('link')).toHaveCount(30);
+  await page.getByRole('button', { name: 'Mostrar mais atividades' }).click();
+  await page.getByText('Estudo51 de frações', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Estudo51 de frações' })).toBeVisible();
+  await page.getByRole('link', { name: 'Voltar à busca' }).click();
+  await expect(page.locator('main li:focus')).toContainText('Estudo51 de frações');
+  await expect(page.locator('#busca-global')).toHaveValue('fracoes');
+  await page.reload();
+  await expect(page.getByText('Exibindo 60 de 1003')).toBeVisible();
+  expect(erros).toEqual([]);
+});
+
+test('a busca sem acento no celular abre a disciplina de outra turma, o evento e o aviso certos', async ({ page }) => {
+  const { dados, erros } = await escola(page);
+  dados.events[0].cancelled_at = agora;
+  dados.announcements[0].title = 'Reunião de famílias';
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('/');
+  const campo = page.locator('#busca-global');
+  await campo.fill('matematica');
+  await page.getByRole('button', { name: 'Pesquisar', exact: true }).click();
+  await page.getByRole('link', { name: 'Matemática', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Matemática' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Geografia' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '6º ano A', exact: true })).toBeVisible();
+  await campo.fill('reuniao');
+  await campo.press('Enter');
+  await expect(page.getByText('2 resultados para “reuniao”.')).toBeVisible();
+  await page.getByRole('link', { name: /Reunião da escola.*Cancelado/ }).click();
+  await expect(page.getByText('Este evento foi cancelado.')).toBeVisible();
+  await page.getByRole('link', { name: 'Voltar à busca' }).click();
+  await page.getByRole('link', { name: /Reunião de famílias/ }).click();
+  await expect(page.getByText('Mensagem', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Voltar à busca' }).click();
+  await expect(campo).toHaveValue('reuniao');
+  await campo.fill('C++');
+  await campo.press('Enter');
+  await expect(page.getByText('0 resultados para “C++”.')).toBeVisible();
+  await expect(page.getByText('Reunião da escola')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   expect(erros).toEqual([]);
 });
