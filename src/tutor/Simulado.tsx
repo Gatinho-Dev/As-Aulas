@@ -1,3 +1,4 @@
+import { formatDate } from '../lib/datas';
 import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, ListChecks, RotateCcw, Trash2, XCircle } from 'lucide-react';
 import {
@@ -19,11 +20,6 @@ const LETRAS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 const campo =
   'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950';
-
-function dataCurta(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('pt-BR');
-}
 
 export default function Simulado({ abrirId }: { abrirId?: string | null } = {}) {
   const [simulados, setSimulados] = useState<SimuladoSalvo[]>([]);
@@ -351,7 +347,7 @@ export default function Simulado({ abrirId }: { abrirId?: string | null } = {}) 
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-slate-900 dark:text-slate-100">{simulado.titulo}</p>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {simulado.materia || 'Sem matéria'} · {simulado.total} questões · {dataCurta(simulado.created_at)}
+                    {simulado.materia || 'Sem matéria'} · {simulado.total} questões · {formatDate(simulado.created_at)}
                     {simulado.ultimo_resultado
                       ? ` · último resultado: ${simulado.ultimo_resultado.acertos}/${simulado.ultimo_resultado.total}`
                       : ''}

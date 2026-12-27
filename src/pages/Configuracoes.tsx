@@ -1,13 +1,13 @@
+import { formatDate } from '../lib/datas';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { supabase } from '../lib/supabase';
 import { mensagemErroPerfil } from '../lib/errosPerfil';
-import { TEMA_KEY } from '../theme';
+import type { Tema } from '../theme';
 import { inputClass } from './Login';
 
 type Aba = 'conta' | 'perfil' | 'aparencia' | 'seguranca' | 'privacidade' | 'notificacoes';
-type Tema = 'claro' | 'escuro' | 'sistema';
 
 const ABAS: { id: Aba; label: string }[] = [
   { id: 'conta', label: 'Minha conta' },
@@ -19,7 +19,6 @@ const ABAS: { id: Aba; label: string }[] = [
 ];
 
 type Preferencias = {
-  tema: Tema;
   perfil_visivel_colegas: boolean;
   notif_avisos: boolean;
   notif_atividades: boolean;
@@ -33,13 +32,6 @@ const btnPrimario =
 
 const btnPerigo =
   'rounded-lg bg-red-700 px-4 py-2 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-red-600';
-
-function aplicarTema(tema: Tema) {
-  const escuro = tema === 'escuro' || (tema === 'sistema' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.classList.toggle('dark', escuro);
-  if (tema === 'sistema') localStorage.removeItem(TEMA_KEY);
-  else localStorage.setItem(TEMA_KEY, tema);
-}
 
 function Mensagem({ feedback }: { feedback: Feedback }) {
   if (!feedback) return null;
@@ -111,7 +103,9 @@ function Passkeys() {
         Entre sem senha usando a digital, o rosto ou o PIN do seu dispositivo.
       </p>
       <Mensagem feedback={feedback} />
-      {passkeys === null ? (
+      {passkeys === null && feedback?.tipo === 'erro' ? (
+        <button type="button" className="underline" onClick={() => { setFeedback(null); void carregar(); }}>Tentar novamente</button>
+      ) : passkeys === null ? (
         <p className="text-sm text-slate-500">Carregando…</p>
       ) : passkeys.length === 0 ? (
         <p className="text-sm text-slate-500">Nenhuma passkey cadastrada.</p>
@@ -122,7 +116,7 @@ function Passkeys() {
               <span className="text-sm">
                 {p.friendly_name || 'Passkey'}
                 <span className="block text-xs text-slate-500">
-                  Cadastrada em {new Date(p.created_at).toLocaleDateString('pt-BR')}
+                  Cadastrada em {formatDate(p.created_at)}
                 </span>
               </span>
               <button type="button" disabled={ocupado} onClick={() => remover(p.id)} className={btnPerigo}>
@@ -140,7 +134,7 @@ function Passkeys() {
 }
 
 export default function Configuracoes() {
-  const { session, profile, refreshProfile } = useAuth();
+  const { session, profile, refreshProfile, salvandoTema, salvarTema } = useAuth();
   const userId = session?.user.id;
   const [searchParams, setSearchParams] = useSearchParams();
   const abaParam = searchParams.get('aba') as Aba | null;
@@ -167,7 +161,7 @@ export default function Configuracoes() {
     void (async () => {
       const { data, error } = await supabase
         .from('profiles')
-        .select('tema, perfil_visivel_colegas, notif_avisos, notif_atividades, notif_eventos')
+        .select('perfil_visivel_colegas, notif_avisos, notif_atividades, notif_eventos')
         .eq('id', userId)
         .maybeSingle();
       if (error || !data) {
@@ -219,18 +213,20 @@ export default function Configuracoes() {
     });
   }
 
-  async function salvarPreferencia(campo: keyof Preferencias, valor: boolean | Tema) {
-    if (!userId || !prefs) return;
+  async function salvarPreferencia(campo: keyof Preferencias, valor: boolean) {
+    if (!userId || !prefs || salvando) return;
+    setSalvando(true);
     setFeedback(null);
     const anterior = prefs;
     setPrefs({ ...prefs, [campo]: valor } as Preferencias);
-    const { error } = await supabase.from('profiles').update({ [campo]: valor }).eq('id', userId);
+    const { error } = await supabase.from('profiles').update({ [campo]: valor }).eq('id', userId).select('id').single();
+    setSalvando(false);
     if (error) {
       setPrefs(anterior);
       setFeedback({ tipo: 'erro', texto: 'Não foi possível salvar a preferência. Tente novamente.' });
       return;
     }
-    if (campo === 'tema') aplicarTema(valor as Tema);
+    if (campo.startsWith('notif_')) window.dispatchEvent(new Event('notificacoes-atualizadas'));
   }
 
   async function trocarSenha(e: FormEvent<HTMLFormElement>) {
@@ -380,9 +376,12 @@ export default function Configuracoes() {
                     type="radio"
                     name="tema"
                     value={valor}
-                    checked={prefs?.tema === valor}
-                    disabled={!prefs}
-                    onChange={() => void salvarPreferencia('tema', valor)}
+                    checked={profile?.tema === valor}
+                    disabled={salvandoTema}
+                    onChange={async () => {
+                      setFeedback(null);
+                      if (!await salvarTema(valor)) setFeedback({ tipo: 'erro', texto: 'Não foi possível salvar o tema.' });
+                    }}
                   />
                   {rotulo}
                 </label>
@@ -453,7 +452,7 @@ export default function Configuracoes() {
                   type="checkbox"
                   className="mt-1"
                   checked={prefs?.perfil_visivel_colegas ?? true}
-                  disabled={!prefs}
+                  disabled={!prefs || salvando}
                   onChange={(e) => void salvarPreferencia('perfil_visivel_colegas', e.target.checked)}
                 />
                 <span>
@@ -478,7 +477,7 @@ export default function Configuracoes() {
                   <input
                     type="checkbox"
                     checked={Boolean(prefs?.[campo])}
-                    disabled={!prefs}
+                    disabled={!prefs || salvando}
                     onChange={(e) => void salvarPreferencia(campo, e.target.checked)}
                   />
                   {rotulo}

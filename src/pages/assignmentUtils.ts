@@ -1,7 +1,9 @@
+import { todasPaginas } from '../lib/paginacao';
 import { supabase } from '../lib/supabase';
 import type { AutorResumo } from '../lib/pessoa';
 
-export const TZ = 'America/Sao_Paulo';
+import { dayKey } from '../lib/datas';
+export { TZ, formatDateTime, formatDate, prazoLocal, prazoISO, dayKey, addDays, diffDays } from '../lib/datas';
 
 export type AssignmentType = 'licao_casa' | 'trabalho' | 'prova';
 
@@ -35,47 +37,26 @@ export type Progress = {
 
 export type ItemStatus = 'pendente' | 'concluida' | 'atrasada';
 
-export function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString('pt-BR', {
-    timeZone: TZ,
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-export function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('pt-BR', {
-    timeZone: TZ,
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
-}
-
-/** Chave YYYY-MM-DD do dia no fuso de São Paulo. */
-export function dayKey(date: Date | string): string {
-  return new Date(date).toLocaleDateString('en-CA', { timeZone: TZ });
-}
-
-/** Soma dias a uma chave YYYY-MM-DD. */
-export function addDays(key: string, days: number): string {
-  const [y, m, d] = key.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
-
-/** Dias inteiros entre duas chaves YYYY-MM-DD (b - a). */
-export function diffDays(a: string, b: string): number {
-  const [ay, am, ad] = a.split('-').map(Number);
-  const [by, bm, bd] = b.split('-').map(Number);
-  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86_400_000);
-}
-
-export function statusOf(dueIso: string, personal: ProgressStatus | undefined): ItemStatus {
+export function statusOf(dueIso: string, personal: ProgressStatus | undefined, agora = Date.now()): ItemStatus {
   if (personal === 'concluida') return 'concluida';
-  return new Date(dueIso).getTime() < Date.now() ? 'atrasada' : 'pendente';
+  return new Date(dueIso).getTime() < agora ? 'atrasada' : 'pendente';
+}
+
+// Dá prioridade ao que ainda pode ser entregue. Preserva a lista original, usada pelo calendário.
+export function ordenarPorPrazo<T extends Pick<AssignmentRow, 'id' | 'due_at'>>(
+  itens: T[],
+  progresso: Record<string, Progress>,
+  agora: number,
+): T[] {
+  return itens
+    .map((item) => {
+      const prazo = Date.parse(item.due_at);
+      const concluida = progresso[item.id]?.personal_status === 'concluida';
+      const grupo = concluida ? 2 : prazo < agora ? 1 : 0;
+      return { item, grupo, ordem: grupo === 0 ? prazo : -prazo };
+    })
+    .sort((a, b) => a.grupo - b.grupo || a.ordem - b.ordem)
+    .map(({ item }) => item);
 }
 
 /** Grava o progresso pessoal do aluno (um registro por aluno e atividade). */
@@ -98,12 +79,16 @@ export async function saveProgress(
 
 /** Mapa "turma:disciplina" -> nome do professor responsável. */
 export async function carregarProfessores(): Promise<Record<string, string>> {
-  const { data, error } = await supabase
-    .from('class_subjects')
-    .select('class_id, subject_id, teacher_name');
-  if (error) return {};
   const mapa: Record<string, string> = {};
-  for (const linha of (data ?? []) as { class_id: string; subject_id: string; teacher_name: string | null }[]) {
+  const linhas = await todasPaginas((inicio, fim) =>
+    supabase
+      .from('class_subjects')
+      .select('class_id, subject_id, teacher_name', { count: 'exact' })
+      .order('class_id')
+      .order('subject_id')
+      .range(inicio, fim),
+  ).catch(() => []);
+  for (const linha of linhas) {
     if (linha.teacher_name) mapa[`${linha.class_id}:${linha.subject_id}`] = linha.teacher_name;
   }
   return mapa;
@@ -118,31 +103,54 @@ export function professorDe(
   return mapa[`${classId}:${subjectId}`] ?? null;
 }
 
-export async function loadAssignments(type: AssignmentType): Promise<AssignmentRow[]> {
-  const [res, professores] = await Promise.all([
-    supabase
-      .from('assignments')
-      .select(
-        'id, type, title, due_at, priority, class_id, subject_id, classes(name), subjects(name, color), autor:profiles!assignments_created_by_fkey(display_name, avatar_path, accent_color)',
-      )
-      .eq('type', type)
-      .eq('status', 'publicada')
-      .order('due_at', { ascending: true }),
-    carregarProfessores(),
+export async function loadAssignments(type?: AssignmentType, turmaId?: string | null): Promise<AssignmentRow[]> {
+  const [linhas, professores] = await Promise.all([
+    todasPaginas((inicio, fim) => {
+      const query = supabase
+        .from('assignments')
+        .select(
+          'id, type, title, due_at, priority, class_id, subject_id, classes(name), subjects(name, color), autor:profiles!assignments_created_by_fkey(display_name, avatar_path, accent_color)',
+          { count: 'exact' },
+        )
+        .eq('status', 'publicada')
+        .lte('published_at', new Date().toISOString());
+      if (type) query.eq('type', type);
+      if (turmaId) query.eq('class_id', turmaId);
+      return query.order('due_at').order('id').range(inicio, fim);
+    }),
+    type ? carregarProfessores() : Promise.resolve({}),
   ]);
-  if (res.error) throw new Error(res.error.message);
-  return ((res.data ?? []) as unknown as AssignmentRow[]).map((linha) => ({
+  return (linhas as unknown as AssignmentRow[]).map((linha) => ({
     ...linha,
     professor: professorDe(professores, linha.class_id, linha.subject_id),
   }));
 }
 
-export async function loadProgressMap(): Promise<Record<string, Progress>> {
-  const { data, error } = await supabase
-    .from('assignment_progress')
-    .select('assignment_id, personal_status, completed_at');
-  if (error) throw new Error(error.message);
-  const map: Record<string, Progress> = {};
-  for (const row of (data ?? []) as Progress[]) map[row.assignment_id] = row;
-  return map;
+export async function loadProgressMap(userId: string): Promise<Record<string, Progress>> {
+  const linhas = await todasPaginas((inicio, fim) =>
+    supabase
+      .from('assignment_progress')
+      .select('assignment_id, personal_status, completed_at', { count: 'exact' })
+      .eq('user_id', userId)
+      .order('assignment_id')
+      .range(inicio, fim),
+  );
+  return Object.fromEntries(linhas.map((row) => [row.assignment_id, row]));
+}
+
+export function anosEntrega(itens: AssignmentRow[]): string[] {
+  return Array.from(new Set(itens.map((i) => dayKey(i.due_at).slice(0, 4))))
+    .sort()
+    .reverse();
+}
+
+export function noAno(item: AssignmentRow, ano: string): boolean {
+  return !ano || dayKey(item.due_at).slice(0, 4) === ano;
+}
+
+export function avisoDaTurma(
+  aviso: { is_global?: boolean; announcement_targets?: { class_id: string }[] },
+  turma: string | null,
+): boolean {
+  return !turma || !!aviso.is_global || !!aviso.announcement_targets?.some((t) => t.class_id === turma);
 }

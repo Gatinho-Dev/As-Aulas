@@ -18,7 +18,7 @@ export const TURMA_HORARIO = '6º ano D';
 
 export const DIAS = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira'] as const;
 
-export type Aula = { materia: Materia; professor: string };
+export type Aula = { materia: string; professor: string };
 
 export type Linha =
   | { tipo: 'aula'; numero: number; horario: string; dias: Aula[] }

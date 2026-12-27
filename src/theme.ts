@@ -1,9 +1,16 @@
-export const TEMA_KEY = 'as-aulas-tema';
+import { nesteNavegador } from './lib/armazenamento';
+const TEMA_KEY = 'as-aulas-tema';
+export type Tema = 'escuro' | 'claro' | 'sistema';
 
-/** Aplica o tema salvo (ou o do sistema) antes da primeira renderização. */
-export function aplicarTemaSalvo(): void {
-  const salvo = localStorage.getItem(TEMA_KEY);
-  const escuro =
-    salvo === 'escuro' || (salvo !== 'claro' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+export function aplicarTema(tema: Tema) {
+  const escuro = tema === 'escuro' || (tema === 'sistema' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.classList.toggle('dark', escuro);
+  document.documentElement.style.colorScheme = escuro ? 'dark' : 'light';
+  nesteNavegador.gravar(TEMA_KEY, tema === 'sistema' ? null : tema);
+  return escuro;
+}
+
+export function aplicarTemaSalvo(): void {
+  const salvo = nesteNavegador.ler(TEMA_KEY);
+  aplicarTema(salvo === 'claro' || salvo === 'escuro' ? salvo : 'sistema');
 }

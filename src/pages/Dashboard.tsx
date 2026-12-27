@@ -1,10 +1,21 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { linkAviso, linkEvento } from '../lib/links';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ThinkingOrb } from 'thinking-orbs';
-import { BorderBeam } from 'border-beam';
+import {
+  CalendarDays,
+  CheckCircle2,
+  Clock3,
+  ListChecks,
+  FolderKanban,
+  ClipboardCheck,
+  type LucideIcon,
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../auth/AuthContext';
-import { useTurmaPrincipal } from '../lib/useTurmaPrincipal';
+import { useAtividades } from './useAtividades';
+import { useAgora } from '../lib/useAgora';
+import ErroDados from '../components/ErroDados';
 import AutorConteudo from '../components/AutorConteudo';
 import type { AutorResumo } from '../lib/pessoa';
 import {
@@ -13,9 +24,7 @@ import {
   addDays,
   dayKey,
   formatDateTime,
-  loadAssignments,
-  loadProgressMap,
-  saveProgress,
+  avisoDaTurma,
   statusOf,
   type AssignmentRow,
   type ItemStatus,
@@ -26,6 +35,7 @@ type EventRow = {
   id: string;
   title: string;
   category: string;
+  class_id: string | null;
   starts_at: string;
   location: string | null;
   classes: { name: string } | null;
@@ -49,111 +59,82 @@ type Data = {
   announcements: AnnouncementRow[];
 };
 
-async function loadDashboard(): Promise<Data> {
-  const [groups, progress, events, announcements] = await Promise.all([
-    Promise.all([loadAssignments('licao_casa'), loadAssignments('trabalho'), loadAssignments('prova')]),
-    loadProgressMap(),
-            supabase
-          .from('events')
-          .select('id, title, category, starts_at, location, class_id, classes(name)')
-      .gte('starts_at', new Date().toISOString())
-      .order('starts_at', { ascending: true })
-      .limit(5),
-            supabase
-          .from('announcements')
-          .select(
-            'id, title, category, importance, published_at, is_global, autor:profiles!announcements_author_id_fkey(display_name, avatar_path, accent_color), announcement_targets(class_id)',
-          )
+async function avisosRecentes(turmaId: string | null) {
+  const avisos: AnnouncementRow[] = [];
+  const agora = new Date().toISOString();
+  let inicio = 0;
+  while (avisos.length < 3) {
+    const { data, error, count } = await supabase
+      .from('announcements')
+      .select(
+        'id, title, category, importance, published_at, is_global, autor:profiles!announcements_author_id_fkey(display_name, avatar_path, accent_color), announcement_targets(class_id)',
+        { count: 'exact' },
+      )
       .eq('status', 'publicado')
+      .lte('published_at', agora)
+      .or('expires_at.is.null,expires_at.gt.' + agora)
       .order('published_at', { ascending: false })
-      .limit(3),
-  ]);
-  if (events.error) throw new Error(events.error.message);
-  if (announcements.error) throw new Error(announcements.error.message);
-  return {
-    assignments: groups.flat(),
-    progress,
-    events: (events.data ?? []) as unknown as EventRow[],
-    announcements: (announcements.data ?? []) as unknown as AnnouncementRow[],
-  };
+      .order('id')
+      .range(inicio, inicio + 19);
+    if (error) throw error;
+    if (!data.length) break;
+    avisos.push(...(data as unknown as AnnouncementRow[]).filter((a) => avisoDaTurma(a, turmaId)));
+    inicio += data.length;
+    if (inicio >= (count ?? inicio)) break;
+  }
+  return avisos.slice(0, 3);
 }
 
 export default function Dashboard() {
-  const { session, profile } = useAuth();
-  const userId = session?.user.id;
-  const [data, setData] = useState<Data | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [pendingId, setPendingId] = useState<string | null>(null);
-  const [temTurma, setTemTurma] = useState<boolean | null>(null);
-  const { principalId, minhasTurmas } = useTurmaPrincipal();
-
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      setData(await loadDashboard());
-    } catch {
-      setError('Não foi possível carregar o painel. Verifique sua conexão e tente novamente.');
-    }
-  }, []);
+  const { profile } = useAuth();
+  const { items, principal, pendentes, progress, falha, error, pendingId, mudar, carregando } = useAtividades();
+  const turmaId = principal?.class_id ?? null;
+  const [agenda, setAgenda] = useState<Pick<Data, 'events' | 'announcements'> | null>(null);
+  const [erroAgenda, setErroAgenda] = useState(false);
+  const agora = useAgora();
 
   useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
-    if (!userId) return;
-    let active = true;
-    void supabase
-      .from('class_memberships')
-      .select('class_id', { count: 'exact', head: true })
-      .eq('user_id', userId)
-      .eq('membership_status', 'ativo')
-      .then(({ count }) => {
-        if (active) setTemTurma((count ?? 0) > 0);
+    if (carregando || falha) return;
+    let ativo = true;
+    setAgenda(null);
+    setErroAgenda(false);
+    const eventos = supabase
+      .from('events')
+      .select('id, title, category, starts_at, location, class_id, classes(name)')
+      .is('cancelled_at', null)
+      .gte('starts_at', new Date().toISOString());
+    if (turmaId) eventos.or('class_id.is.null,class_id.eq.' + turmaId);
+    Promise.all([eventos.order('starts_at').limit(5), avisosRecentes(turmaId)])
+      .then(([res, announcements]) => {
+        if (res.error) throw res.error;
+        if (ativo) setAgenda({ events: res.data as unknown as EventRow[], announcements });
+      })
+      .catch(() => {
+        if (ativo) setErroAgenda(true);
       });
     return () => {
-      active = false;
+      ativo = false;
     };
-  }, [userId]);
+  }, [turmaId, carregando, falha]);
 
-  async function toggle(item: AssignmentRow) {
-    if (!userId || !data) return;
-    const concluida = data.progress[item.id]?.personal_status === 'concluida';
-    setPendingId(item.id);
-    const err = await saveProgress(item.id, userId, concluida ? 'pendente' : 'concluida');
-    setPendingId(null);
-    if (err) {
-      setError('Não foi possível salvar sua alteração. Tente novamente.');
-      return;
-    }
-    await load();
+  const data = useMemo(
+    () =>
+      items && agenda
+        ? {
+            ...agenda,
+            assignments: items,
+            progress,
+            events: agenda.events.filter((e) => Date.parse(e.starts_at) >= agora),
+          }
+        : null,
+    [items, agenda, progress, agora],
+  );
+  const view = useMemo(() => data && buildView(data, agora), [data, agora]);
+  function toggle(item: AssignmentRow) {
+    return mudar(item, progress[item.id]?.personal_status === 'concluida' ? 'pendente' : 'concluida');
   }
 
-  const dadosFiltrados = useMemo(() => {
-    if (!data) return null;
-    if (!principalId || (minhasTurmas ?? []).length <= 1) return data;
-    return {
-      ...data,
-      assignments: data.assignments.filter((a) => !a.class_id || a.class_id === principalId),
-      events: data.events.filter((e) => !(e as unknown as { class_id?: string | null }).class_id || (e as unknown as { class_id?: string | null }).class_id === principalId),
-      announcements: data.announcements.filter(
-        (a) => a.is_global || (a.announcement_targets ?? []).some((t) => t.class_id === principalId),
-      ),
-    };
-  }, [data, principalId, minhasTurmas]);
-
-  const view = useMemo(() => (dadosFiltrados ? buildView(dadosFiltrados) : null), [dadosFiltrados]);
-
-  if (error) {
-    return (
-      <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200" role="alert">
-        <p>{error}</p>
-        <button type="button" onClick={() => void load()} className="mt-3 font-semibold underline">
-          Tentar novamente
-        </button>
-      </div>
-    );
-  }
+  if (falha || erroAgenda) return <ErroDados mensagem={falha ?? 'Não foi possível carregar os avisos e eventos.'} />;
 
   if (!data || !view) {
     return (
@@ -171,7 +152,10 @@ export default function Dashboard() {
   }
 
   const nome = profile?.display_name?.split(' ')[0] ?? 'aluno';
-  const hoje = new Date().toLocaleDateString('pt-BR', {
+  const ano = dayKey(new Date(agora)).slice(0, 4);
+  const total = view.pendentes + view.concluidas + view.atrasadas;
+  const percentual = total ? Math.round((100 * view.concluidas) / total) : 0;
+  const hoje = new Date(agora).toLocaleDateString('pt-BR', {
     timeZone: TZ,
     weekday: 'long',
     day: '2-digit',
@@ -180,64 +164,119 @@ export default function Dashboard() {
   });
 
   return (
-    <div className="space-y-8">
-      <header data-tutorial="inicio">
-        <h1 className="text-xl font-bold sm:text-2xl">Olá, {nome}! 👋</h1>
-        <p className="mt-1 text-slate-600 dark:text-slate-400">Vamos organizar seus estudos?</p>
-        <p className="mt-1 text-sm capitalize text-slate-500">{hoje}</p>
+    <div className="space-y-6">
+      <header
+        data-tutorial="inicio"
+        className="relative isolate overflow-hidden rounded-3xl bg-indigo-950 p-5 text-white sm:p-6"
+      >
+        <div aria-hidden className="fundo-quadriculado fundo-quadriculado-escuro absolute inset-0 -z-10" />
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight wrap-anywhere sm:text-3xl">Olá, {nome}! 👋</h1>
+            <p className="mt-1 text-sm text-indigo-100 first-letter:uppercase">{hoje}</p>
+          </div>
+          {principal && (
+            <Link
+              to="/turmas"
+              className="inline-flex min-h-11 flex-wrap items-center gap-x-3 rounded-xl bg-white/10 px-3 py-2 text-sm hover:bg-white/15"
+            >
+              <span className="font-semibold wrap-anywhere">{principal.name}</span>
+              <span className="text-indigo-100 underline underline-offset-2">Trocar turma</span>
+            </Link>
+          )}
+        </div>
+        {total > 0 && (
+          <Link to={'/desempenho?ano=' + ano} className="mt-4 block rounded-lg text-sm hover:underline">
+            <span className="flex items-center justify-between gap-3">
+              <span>
+                Progresso de {ano} · {view.concluidas} de {total}
+              </span>
+              <strong className="tabular-nums text-emerald-300">{percentual}%</strong>
+            </span>
+            <span aria-hidden className="mt-2 block h-2 rounded-full bg-white/20">
+              <span
+                className="block h-full rounded-full bg-emerald-400 motion-safe:transition-[width]"
+                style={{ width: percentual + '%' }}
+              />
+            </span>
+          </Link>
+        )}
       </header>
 
-      {profile?.role !== 'admin' && temTurma === false && (
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-900 dark:bg-indigo-950" role="status">
-          <p className="font-medium text-indigo-900 dark:text-indigo-100">Você ainda não está em nenhuma turma.</p>
+      {profile?.role !== 'admin' && !principal && (
+        <div
+          className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-900 dark:bg-indigo-950"
+          role="status"
+        >
+          <p className="font-medium text-indigo-900 dark:text-indigo-100">
+            {pendentes.length ? 'Sua matrícula está em análise.' : 'Você ainda não está em nenhuma turma.'}
+          </p>
           <p className="mt-1 text-sm text-indigo-800 dark:text-indigo-200">
-            Escolha a sua turma para ver lições, provas, avisos e horários dela.
+            {pendentes.length
+              ? 'A direção precisa aprovar sua entrada para liberar as atividades.'
+              : 'Escolha sua turma para ver lições, provas, avisos e horários.'}
           </p>
           <Link
-            to="/bem-vindo"
+            to="/turmas"
             className="mt-3 inline-block rounded-lg bg-indigo-700 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-800"
           >
-            Escolher minha turma
+            {pendentes.length ? 'Ver solicitações' : 'Escolher minha turma'}
           </Link>
         </div>
       )}
 
-      <section aria-labelledby="estatisticas" className="grid grid-cols-2 gap-3 md:grid-cols-3">
-        <h2 id="estatisticas" className="sr-only">
-          Estatísticas
-        </h2>
-        <Stat label="Tarefas pendentes" value={view.pendentes} />
-        <Stat label="Tarefas concluídas" value={view.concluidas} />
-        <Stat label="Trabalhos em andamento" value={view.trabalhosEmAndamento} />
-        <Stat label="Próximas provas" value={view.proximasProvas.length} />
-        <Stat label="Atividades atrasadas" value={view.atrasadas} tone={view.atrasadas > 0 ? 'danger' : undefined} />
+      {error && (
+        <p role="alert" className="text-red-700 dark:text-red-300">
+          {error}
+        </p>
+      )}
+      <div data-tutorial="atividades">
+        <Secao titulo="Para hoje">
+          {view.hoje.length === 0 ? (
+            <Vazio texto="Nenhuma atividade vence hoje." />
+          ) : (
+            <ul className="space-y-2">
+              {view.hoje.map((item) => (
+                <ItemAtividade
+                  key={item.id}
+                  item={item}
+                  concluida={data.progress[item.id]?.personal_status === 'concluida'}
+                  pending={pendingId === item.id}
+                  disabled={!!pendingId}
+                  onToggle={() => void toggle(item)}
+                />
+              ))}
+            </ul>
+          )}
+        </Secao>
+      </div>
+
+      <section aria-labelledby="estatisticas" className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <div className="col-span-full flex flex-wrap items-center justify-between gap-2">
+          <h2 id="estatisticas" className="font-semibold">
+            Atividades de {ano}
+          </h2>
+          <Link to="/desempenho" className="text-sm font-medium text-indigo-800 underline dark:text-indigo-300">
+            Ver outros anos
+          </Link>
+        </div>
+        <Stat icon={ListChecks} label="Tarefas pendentes" value={view.pendentes} />
+        <Stat icon={CheckCircle2} label="Tarefas concluídas" value={view.concluidas} />
+        <Stat icon={FolderKanban} label="Trabalhos em andamento" value={view.trabalhosEmAndamento} />
+        <Stat icon={ClipboardCheck} label="Próximas provas" value={view.proximasProvas.length} />
         <Stat
+          icon={Clock3}
+          label="Atividades atrasadas"
+          value={view.atrasadas}
+          tone={view.atrasadas > 0 ? 'danger' : undefined}
+        />
+        <Stat
+          icon={CalendarDays}
           label="Próximo evento"
           value={view.proximoEvento ? formatDateTime(view.proximoEvento.starts_at).slice(0, 5) : '—'}
           hint={view.proximoEvento?.title}
         />
       </section>
-
-      <div data-tutorial="atividades">
-      <Secao titulo="Para hoje">
-        {view.hoje.length === 0 ? (
-          <Vazio texto="Nenhuma atividade vence hoje." />
-        ) : (
-          <ul className="space-y-2">
-            {view.hoje.map((item) => (
-              <ItemAtividade
-                key={item.id}
-                item={item}
-                concluida={data.progress[item.id]?.personal_status === 'concluida'}
-                pending={pendingId === item.id}
-                onToggle={() => void toggle(item)}
-              />
-            ))}
-          </ul>
-        )}
-      </Secao>
-
-      </div>
 
       <Secao titulo="Próximos prazos (7 dias)">
         {view.proximos.length === 0 ? (
@@ -250,6 +289,7 @@ export default function Dashboard() {
                 item={item}
                 concluida={data.progress[item.id]?.personal_status === 'concluida'}
                 pending={pendingId === item.id}
+                disabled={!!pendingId}
                 onToggle={() => void toggle(item)}
               />
             ))}
@@ -282,22 +322,30 @@ export default function Dashboard() {
 
         <div data-tutorial="datas">
           <Secao titulo="Calendário resumido">
-          {data.events.length === 0 ? (
-            <Vazio texto="Sua agenda está livre por enquanto." />
-          ) : (
-            <ul className="space-y-2">
-              {data.events.map((e) => (
-                <li key={e.id} className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-                  <span className="font-medium">{e.title}</span>
-                  <span className="block text-sm text-slate-600 dark:text-slate-400">
-                    {formatDateTime(e.starts_at)}
-                    {e.classes?.name ? ` · ${e.classes.name}` : ''}
-                    {e.location ? ` · ${e.location}` : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+            {data.events.length === 0 ? (
+              <Vazio texto="Sua agenda está livre por enquanto." />
+            ) : (
+              <ul className="space-y-2">
+                {data.events.map((e) => (
+                  <li
+                    key={e.id}
+                    className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <Link
+                      to={linkEvento(e.id)}
+                      className="font-semibold wrap-anywhere text-indigo-800 hover:underline dark:text-indigo-300"
+                    >
+                      {e.title}
+                    </Link>
+                    <span className="block text-sm text-slate-600 dark:text-slate-400">
+                      {formatDateTime(e.starts_at)}
+                      {e.classes?.name ? ` · ${e.classes.name}` : ''}
+                      {e.location ? ` · ${e.location}` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Secao>
         </div>
       </div>
@@ -308,15 +356,28 @@ export default function Dashboard() {
         ) : (
           <ul className="space-y-2">
             {data.announcements.map((a) => (
-              <li key={a.id} className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-                <span className="font-medium">{a.title}</span>
-                <span className="block text-sm text-slate-600 dark:text-slate-400">{formatDateTime(a.published_at)}</span>
+              <li
+                key={a.id}
+                className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900"
+              >
+                <Link
+                  to={linkAviso(a.id)}
+                  className="font-semibold wrap-anywhere text-indigo-800 hover:underline dark:text-indigo-300"
+                >
+                  {a.title}
+                </Link>
+                <span className="block text-sm text-slate-600 dark:text-slate-400">
+                  {formatDateTime(a.published_at)}
+                </span>
                 <AutorConteudo autor={a.autor} className="mt-1" />
               </li>
             ))}
           </ul>
         )}
-        <Link to="/avisos" className="mt-2 inline-block text-sm font-medium text-indigo-800 hover:underline dark:text-indigo-300">
+        <Link
+          to="/avisos"
+          className="mt-2 inline-block text-sm font-medium text-indigo-800 hover:underline dark:text-indigo-300"
+        >
           Ver todos os avisos
         </Link>
       </Secao>
@@ -330,8 +391,16 @@ export default function Dashboard() {
               <div key={d.key} className="grid grid-cols-[3rem_1fr_2.5rem] items-center gap-3 text-sm">
                 <span className="text-slate-600 dark:text-slate-400">{d.label}</span>
                 <div className="flex h-3 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                  <div className="bg-emerald-600" style={{ width: `${(d.concluidas / view.semana.max) * 100}%` }} title={`${d.concluidas} concluídas`} />
-                  <div className="bg-amber-500" style={{ width: `${(d.pendentes / view.semana.max) * 100}%` }} title={`${d.pendentes} pendentes`} />
+                  <div
+                    className="bg-emerald-600"
+                    style={{ width: `${(d.concluidas / view.semana.max) * 100}%` }}
+                    title={`${d.concluidas} concluídas`}
+                  />
+                  <div
+                    className="bg-amber-500"
+                    style={{ width: `${(d.pendentes / view.semana.max) * 100}%` }}
+                    title={`${d.pendentes} pendentes`}
+                  />
                 </div>
                 <span className="text-right text-slate-600 dark:text-slate-400">{d.concluidas + d.pendentes}</span>
               </div>
@@ -353,30 +422,27 @@ export default function Dashboard() {
   );
 }
 
-function buildView(data: Data) {
-  const today = dayKey(new Date());
-  const now = Date.now();
+export function buildView(data: Data, now = Date.now()) {
+  const today = dayKey(new Date(now));
 
   const withStatus = data.assignments.map((a) => ({
     ...a,
-    estado: statusOf(a.due_at, data.progress[a.id]?.personal_status),
+    dia: dayKey(a.due_at),
+    estado: statusOf(a.due_at, data.progress[a.id]?.personal_status, now),
   }));
 
-  const pendentes = withStatus.filter((a) => a.estado !== 'concluida').length;
-  const concluidas = withStatus.filter((a) => a.estado === 'concluida').length;
-  const atrasadas = withStatus.filter((a) => a.estado === 'atrasada').length;
-  const trabalhosEmAndamento = withStatus.filter(
+  const doAno = withStatus.filter((a) => a.dia.slice(0, 4) === today.slice(0, 4));
+  const pendentes = doAno.filter((a) => a.estado === 'pendente').length;
+  const concluidas = doAno.filter((a) => a.estado === 'concluida').length;
+  const atrasadas = doAno.filter((a) => a.estado === 'atrasada').length;
+  const trabalhosEmAndamento = doAno.filter(
     (a) => a.type === 'trabalho' && data.progress[a.id]?.personal_status === 'em_andamento',
   ).length;
   const proximasProvas = withStatus.filter((a) => a.type === 'prova' && new Date(a.due_at).getTime() >= now);
 
-  const hoje = withStatus.filter((a) => dayKey(a.due_at) === today);
-  const proximos = withStatus
-    .filter((a) => {
-      const t = new Date(a.due_at).getTime();
-      return t >= now && t <= now + 7 * 86_400_000 && dayKey(a.due_at) !== today;
-    })
-    .sort((a, b) => a.due_at.localeCompare(b.due_at));
+  const hoje = withStatus.filter((a) => a.dia === today);
+  const limite = addDays(today, 7);
+  const proximos = withStatus.filter((a) => a.dia > today && a.dia <= limite);
 
   // Semana (segunda a domingo) no fuso de São Paulo, agrupando pelo prazo.
   const weekdayIdx = new Date(`${today}T12:00:00Z`).getUTCDay();
@@ -384,7 +450,7 @@ function buildView(data: Data) {
   const labels = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
   const dias = labels.map((label, i) => {
     const key = addDays(monday, i);
-    const doDia = withStatus.filter((a) => dayKey(a.due_at) === key);
+    const doDia = withStatus.filter((a) => a.dia === key);
     return {
       key,
       label,
@@ -419,24 +485,37 @@ function ItemAtividade({
   item,
   concluida,
   pending,
+  disabled,
   onToggle,
 }: {
   item: ItemView;
   concluida: boolean;
   pending: boolean;
+  disabled: boolean;
   onToggle: () => void;
 }) {
   const rotulo = item.estado === 'concluida' ? 'Concluída' : item.estado === 'atrasada' ? 'Atrasada' : 'Pendente';
   const cor =
-    item.estado === 'atrasada' ? 'text-red-600' : item.estado === 'concluida' ? 'text-emerald-600' : 'text-amber-600';
+    item.estado === 'atrasada'
+      ? 'text-red-700 dark:text-red-300'
+      : item.estado === 'concluida'
+        ? 'text-emerald-800 dark:text-emerald-300'
+        : 'text-amber-800 dark:text-amber-300';
   return (
     <li className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-900">
       <div className="min-w-0">
-        <Link to={caminhoDe(item)} className="font-semibold text-indigo-800 hover:underline dark:text-indigo-300">
+        <Link
+          to={caminhoDe(item)}
+          className="font-semibold wrap-anywhere text-indigo-800 hover:underline dark:text-indigo-300"
+        >
           {item.title}
         </Link>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          <span className="inline-block size-2.5 rounded-full align-middle" style={{ backgroundColor: item.subjects?.color }} aria-hidden="true" />{' '}
+          <span
+            className="inline-block size-2.5 rounded-full align-middle"
+            style={{ backgroundColor: item.subjects?.color }}
+            aria-hidden="true"
+          />{' '}
           {item.subjects?.name} · {item.classes?.name} · {TYPE_LABEL[item.type]} · Prazo: {formatDateTime(item.due_at)}
         </p>
         <p className={`mt-1 text-xs font-medium uppercase tracking-wide ${cor}`}>{rotulo}</p>
@@ -444,7 +523,7 @@ function ItemAtividade({
       <button
         type="button"
         onClick={onToggle}
-        disabled={pending}
+        disabled={disabled}
         className="min-h-12 w-full shrink-0 rounded-xl bg-indigo-700 px-4 py-3 text-[15px] font-semibold text-white hover:bg-indigo-800 active:scale-[0.99] disabled:opacity-60 sm:w-auto sm:min-h-11 sm:py-2 sm:text-sm"
       >
         {pending ? 'Salvando…' : concluida ? 'Desfazer conclusão' : 'Marcar como concluída'}
@@ -453,15 +532,34 @@ function ItemAtividade({
   );
 }
 
-function Stat({ label, value, hint, tone }: { label: string; value: number | string; hint?: string; tone?: 'danger' }) {
+function Stat({
+  icon: Icon,
+  label,
+  value,
+  hint,
+  tone,
+}: {
+  icon: LucideIcon;
+  label: string;
+  value: number | string;
+  hint?: string;
+  tone?: 'danger';
+}) {
+  const alerta = tone === 'danger';
   return (
-    <BorderBeam className="rounded-xl" colorVariant="ocean" theme="auto">
-      <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
-        <p className="text-[13px] leading-snug text-slate-600 sm:text-sm dark:text-slate-400">{label}</p>
-        <p className={`mt-1 text-xl font-bold sm:text-2xl ${tone === 'danger' ? 'text-red-600' : ''}`}>{value}</p>
-        {hint && <p className="mt-1 truncate text-xs text-slate-500">{hint}</p>}
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex items-center justify-between gap-1">
+        <p className={`text-xl font-bold tabular-nums sm:text-2xl ${alerta ? 'text-red-700 dark:text-red-300' : ''}`}>
+          {value}
+        </p>
+        <Icon
+          aria-hidden
+          className={`size-5 shrink-0 ${alerta ? 'text-red-600' : 'text-indigo-700 dark:text-indigo-300'}`}
+        />
       </div>
-    </BorderBeam>
+      <p className="mt-1 text-[13px] leading-snug text-slate-600 sm:text-sm dark:text-slate-400">{label}</p>
+      {hint && <p className="mt-1 truncate text-xs text-slate-600 dark:text-slate-300">{hint}</p>}
+    </div>
   );
 }
 

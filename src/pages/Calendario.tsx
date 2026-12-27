@@ -1,8 +1,12 @@
+import { linkEvento, linkWeb } from '../lib/links';
+import { useAgora } from '../lib/useAgora';
+import { todasPaginas } from '../lib/paginacao';
+import ErroDados from '../components/ErroDados';
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useTurmaPrincipal } from '../lib/useTurmaPrincipal';
-import { addDays, dayKey, TYPE_LABEL, TZ, type AssignmentType } from './assignmentUtils';
+import { addDays, dayKey, formatDateTime, TYPE_LABEL, TZ, type AssignmentType } from './assignmentUtils';
 import { inputClass } from './Login';
 
 type Visao = 'mes' | 'semana' | 'lista';
@@ -13,7 +17,12 @@ type Item = {
   iso: string;
   dia: string;
   tipo: AssignmentType | 'evento';
-  rota: string | null;
+  rota: string;
+  cancelado: boolean;
+  descricao?: string | null;
+  fim?: string | null;
+  local?: string | null;
+  link?: string | null;
   turmaId: string | null;
   turma: string;
   disciplinaId: string | null;
@@ -26,6 +35,11 @@ type Linha = {
   title: string;
   due_at?: string;
   starts_at?: string;
+  cancelled_at?: string | null;
+  ends_at?: string | null;
+  location?: string | null;
+  link_url?: string | null;
+  description?: string | null;
   class_id: string | null;
   subject_id: string | null;
   classes: { name: string } | null;
@@ -50,6 +64,7 @@ function diaLongo(key: string): string {
     weekday: 'long',
     day: '2-digit',
     month: 'long',
+    year: 'numeric',
   });
 }
 
@@ -70,70 +85,69 @@ function nomeMes(key: string): string {
 }
 
 export default function Calendario() {
-  const hojeKey = dayKey(new Date());
-  const [visao, setVisao] = useState<Visao>('mes');
+  const [params] = useSearchParams();
+  const alvo = params.get('evento');
+  const hojeKey = dayKey(new Date(useAgora()));
+  const [visao, setVisao] = useState<Visao>(() => window.matchMedia('(max-width: 639px)').matches ? 'lista' : 'mes');
   const [ancora, setAncora] = useState(hojeKey);
-  const [turmaFiltro, setTurmaFiltro] = useState('');
+  const [escolhaTurma, setTurmaFiltro] = useState<string | null>(null);
   const [disciplinaFiltro, setDisciplinaFiltro] = useState('');
   const [itens, setItens] = useState<Item[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const { principalId, principal } = useTurmaPrincipal();
+  const { principalId, principal, minhasTurmas, carregando, erro: erroTurma } = useTurmaPrincipal();
+  const turmaFiltro = escolhaTurma ?? principalId ?? '';
 
   useEffect(() => {
     let ativo = true;
     async function carregar() {
       const [a, e] = await Promise.all([
-        supabase
-          .from('assignments')
-          .select('id, type, title, due_at, class_id, subject_id, classes(name), subjects(name)')
-          .eq('status', 'publicada')
-          .order('due_at', { ascending: true }),
-        supabase
-          .from('events')
-          .select('id, title, starts_at, class_id, subject_id, classes(name), subjects(name)')
-          .order('starts_at', { ascending: true }),
+        todasPaginas((inicio, fim) => supabase.from('assignments')
+          .select('id, type, title, due_at, class_id, subject_id, classes(name), subjects(name)', { count: 'exact' })
+          .eq('status', 'publicada').lte('published_at', new Date().toISOString())
+          .order('due_at').order('id').range(inicio, fim)),
+        todasPaginas((inicio, fim) => supabase.from('events')
+          .select('id, title, starts_at, ends_at, cancelled_at, location, link_url, description, class_id, subject_id, classes(name), subjects(name)', { count: 'exact' })
+          .order('starts_at').order('id').range(inicio, fim)),
       ]);
       if (!ativo) return;
-      if (a.error || e.error) {
-        setErro('Não foi possível carregar o calendário. Verifique sua conexão e tente novamente.');
-        setItens([]);
-        return;
-      }
       const mapear = (l: Linha, tipo: Item['tipo'], iso: string): Item => ({
         key: `${tipo}-${l.id}`,
         titulo: l.title,
         iso,
         dia: dayKey(iso),
         tipo,
-        rota: tipo === 'evento' ? null : `${ROTA[tipo]}/${l.id}`,
+        cancelado: !!l.cancelled_at,
+        descricao: l.description,
+        fim: l.ends_at,
+        local: l.location,
+        link: l.link_url,
+        rota: tipo === 'evento' ? linkEvento(l.id) : `${ROTA[tipo]}/${l.id}`,
         turmaId: l.class_id,
         turma: l.classes?.name ?? 'Geral',
         disciplinaId: l.subject_id,
         disciplina: l.subjects?.name ?? null,
       });
       const lista = [
-        ...((a.data ?? []) as unknown as Linha[]).map((l) => mapear(l, l.type!, l.due_at!)),
-        ...((e.data ?? []) as unknown as Linha[]).map((l) => mapear(l, 'evento', l.starts_at!)),
-      ].sort((x, y) => x.iso.localeCompare(y.iso));
+        ...(a as unknown as Linha[]).map((l) => mapear(l, l.type!, l.due_at!)),
+        ...(e as unknown as Linha[]).map((l) => mapear(l, 'evento', l.starts_at!)),
+      ].sort((x, y) => Date.parse(x.iso) - Date.parse(y.iso));
       setErro(null);
       setItens(lista);
     }
-    void carregar();
+    void carregar().catch(() => {
+      if (ativo) setErro('Não foi possível carregar o calendário. Verifique sua conexão.');
+    });
     return () => {
       ativo = false;
     };
   }, []);
 
-  useEffect(() => {
-    if (principalId && !turmaFiltro) setTurmaFiltro(principalId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [principalId]);
-
   const turmas = useMemo(() => {
     const m = new Map<string, string>();
+    for (const t of minhasTurmas ?? []) m.set(t.class_id, t.name);
     for (const i of itens ?? []) if (i.turmaId) m.set(i.turmaId, i.turma);
     return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  }, [itens]);
+  }, [minhasTurmas, itens]);
 
   const disciplinas = useMemo(() => {
     const m = new Map<string, string>();
@@ -145,7 +159,7 @@ export default function Calendario() {
     () =>
       (itens ?? []).filter(
         (i) =>
-          (!turmaFiltro || i.turmaId === turmaFiltro) &&
+          !i.cancelado && (!turmaFiltro || !i.turmaId || i.turmaId === turmaFiltro) &&
           (!disciplinaFiltro || i.disciplinaId === disciplinaFiltro),
       ),
     [itens, turmaFiltro, disciplinaFiltro],
@@ -187,13 +201,42 @@ export default function Calendario() {
 
   const selectClass = inputClass + ' w-auto min-w-40';
 
+  if (erroTurma || erro) return <ErroDados mensagem={erroTurma || erro!} />;
+  if (carregando) return <p role="status">Carregando turmas…</p>;
+  if (alvo && itens) {
+    const evento = itens.find((i) => i.key === 'evento-' + alvo);
+    return (
+      <article className="space-y-4">
+        <Link to="/calendario" className="font-medium text-indigo-800 underline dark:text-indigo-300">← Voltar ao calendário</Link>
+        {evento ? (
+          <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <header>
+              <p className="text-sm font-medium text-indigo-800 dark:text-indigo-300">Evento · {evento.turma}</p>
+              <h1 className="mt-1 text-2xl font-bold">{evento.titulo}</h1>
+            </header>
+            {evento.cancelado && <p role="status" className="rounded-lg bg-amber-100 p-3 font-semibold text-amber-900">Este evento foi cancelado.</p>}
+            <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+              <dt className="font-semibold">Início</dt><dd><time dateTime={evento.iso}>{formatDateTime(evento.iso)}</time></dd>
+              {evento.fim && <><dt className="font-semibold">Término</dt><dd><time dateTime={evento.fim}>{formatDateTime(evento.fim)}</time></dd></>}
+              {evento.local && <><dt className="font-semibold">Local</dt><dd>{evento.local}</dd></>}
+              {evento.disciplina && <><dt className="font-semibold">Disciplina</dt><dd>{evento.disciplina}</dd></>}
+            </dl>
+            <p className="text-xs text-slate-600 dark:text-slate-400">Horário de Brasília</p>
+            {evento.descricao && <p className="whitespace-pre-line">{evento.descricao}</p>}
+            {!evento.cancelado && linkWeb(evento.link) && <a href={evento.link} target="_blank" rel="noopener noreferrer"
+              className="inline-block font-medium text-indigo-800 underline dark:text-indigo-300">Abrir link do evento</a>}
+          </section>
+        ) : <h1 className="font-semibold">Este evento não está mais disponível para a sua conta.</h1>}
+      </article>
+    );
+  }
   return (
     <section aria-labelledby="titulo-calendario" className="space-y-5">
       <div>
         <h1 id="titulo-calendario" className="text-2xl font-bold">
           Calendário
         </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">Provas, trabalhos, lições e eventos nas datas corretas.</p>
+        <p className="text-sm text-slate-600 dark:text-slate-400">Prazos e eventos no horário de Brasília.</p>
         {principal && (
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400" role="status">
             Turma principal: <strong>{principal.name}</strong>.{' '}
@@ -204,7 +247,7 @@ export default function Calendario() {
         )}
       </div>
 
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="flex flex-wrap items-end gap-3 [&_select]:max-w-full">
         <div role="group" aria-label="Modo de visualização" className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700">
           {(
             [
@@ -218,7 +261,7 @@ export default function Calendario() {
               type="button"
               aria-pressed={visao === v}
               onClick={() => setVisao(v)}
-              className={`px-3 py-1.5 text-sm font-medium first:rounded-l-lg last:rounded-r-lg ${
+              className={`min-h-11 px-4 py-1.5 text-sm font-medium first:rounded-l-lg last:rounded-r-lg ${
                 visao === v
                   ? 'bg-indigo-700 text-white'
                   : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -248,12 +291,6 @@ export default function Calendario() {
         </div>
       </div>
 
-      {erro && (
-        <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
-          {erro}
-        </p>
-      )}
-
       {itens === null ? (
         <div role="status" aria-label="Carregando calendário" className="h-96 animate-pulse rounded-xl bg-slate-200 dark:bg-slate-800" />
       ) : (
@@ -271,7 +308,7 @@ export default function Calendario() {
                   Próximo <span className="sr-only">{visao === 'mes' ? 'mês' : 'semana'}</span>
                 </button>
               </div>
-              <h2 className="text-lg font-semibold capitalize">{tituloPeriodo}</h2>
+              <h2 className="text-lg font-semibold first-letter:uppercase">{tituloPeriodo}</h2>
             </div>
           )}
 
@@ -289,7 +326,7 @@ export default function Calendario() {
                   return (
                     <div
                       key={dia}
-                      className={`min-h-24 p-1.5 ${doMes ? 'bg-white dark:bg-slate-950' : 'bg-slate-50 text-slate-400 dark:bg-slate-900 dark:text-slate-600'}`}
+                      className={`min-h-24 p-1.5 ${doMes ? 'bg-white dark:bg-slate-950' : 'bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-400'}`}
                     >
                       <p className={`mb-1 text-xs font-semibold ${dia === hojeKey ? 'inline-block rounded-full bg-indigo-700 px-1.5 text-white' : ''}`}>
                         <time dateTime={dia}>{Number(dia.slice(8))}</time>
@@ -301,7 +338,10 @@ export default function Calendario() {
                           </li>
                         ))}
                         {lista.length > 3 && (
-                          <li className="text-xs text-slate-600 dark:text-slate-400">+{lista.length - 3} item(ns)</li>
+                          <li><button type="button" onClick={() => { setAncora(dia); setVisao('semana'); }}
+                            className="text-xs font-semibold underline" aria-label={`Ver todos os itens de ${diaLongo(dia)}`}>
+                            +{lista.length - 3} · Ver todos
+                          </button></li>
                         )}
                       </ul>
                     </div>
@@ -312,10 +352,10 @@ export default function Calendario() {
           )}
 
           {visao === 'semana' && (
-            <ol className="grid gap-3 md:grid-cols-7">
+            <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-7">
               {diasSemana.map((dia) => (
                 <li key={dia} className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-                  <h3 className="mb-2 text-sm font-semibold capitalize">
+                  <h3 className="mb-2 text-sm font-semibold first-letter:uppercase">
                     <time dateTime={dia}>{diaLongo(dia)}</time>
                   </h3>
                   {(porDia[dia] ?? []).length === 0 ? (
@@ -347,7 +387,7 @@ export default function Calendario() {
                   }, {}),
                 ).map(([dia, lista]) => (
                   <section key={dia} aria-label={diaLongo(dia)}>
-                    <h3 className="mb-2 text-sm font-semibold capitalize text-slate-700 dark:text-slate-300">{diaLongo(dia)}</h3>
+                    <h3 className="mb-2 text-sm font-semibold first-letter:uppercase text-slate-700 dark:text-slate-300">{diaLongo(dia)}</h3>
                     <ul className="space-y-2">
                       {lista.map((i) => (
                         <li key={i.key}>
@@ -369,15 +409,17 @@ export default function Calendario() {
 function EventoChip({ item, comHora = false }: { item: Item; comHora?: boolean }) {
   const rotulo = item.tipo === 'evento' ? 'Evento' : TYPE_LABEL[item.tipo];
   const texto = `${rotulo}: ${item.titulo}${comHora ? ` · ${hora(item.iso)}` : ''} (${item.turma})`;
-  const classe =
-    'block truncate rounded px-1.5 py-0.5 text-xs font-medium bg-indigo-50 text-indigo-900 hover:underline dark:bg-indigo-950 dark:text-indigo-200';
-  return item.rota ? (
+  const tons = {
+    evento: 'bg-violet-50 text-violet-900 dark:bg-violet-950 dark:text-violet-200',
+    prova: 'bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200',
+    trabalho: 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200',
+    licao_casa: 'bg-indigo-50 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200',
+  };
+  const classe = (comHora ? 'min-h-11 whitespace-normal break-words px-3 py-3 text-sm ' : 'truncate px-1.5 py-1 text-xs ')
+    + 'block rounded-lg font-medium hover:underline ' + tons[item.tipo];
+  return (
     <Link to={item.rota} className={classe} title={texto}>
       {texto}
     </Link>
-  ) : (
-    <span className={classe} title={texto}>
-      {texto}
-    </span>
   );
 }

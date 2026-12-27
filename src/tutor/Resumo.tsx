@@ -1,3 +1,4 @@
+import { formatDate } from '../lib/datas';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronLeft, FileText, Trash2 } from 'lucide-react';
 import Markdown from './Markdown';
@@ -15,11 +16,6 @@ const NIVEIS = ['fácil', 'médio', 'difícil'];
 
 const campo =
   'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950';
-
-function dataCurta(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('pt-BR');
-}
 
 export default function Resumo({ abrirId }: { abrirId?: string | null }) {
   const [resumos, setResumos] = useState<ResumoSalvo[]>([]);
@@ -99,7 +95,7 @@ export default function Resumo({ abrirId }: { abrirId?: string | null }) {
           <div>
             <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">{selecionado.titulo}</h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              {selecionado.materia || 'Sem matéria'} · {dataCurta(selecionado.created_at)}
+              {selecionado.materia || 'Sem matéria'} · {formatDate(selecionado.created_at)}
             </p>
           </div>
           <button
@@ -206,7 +202,7 @@ export default function Resumo({ abrirId }: { abrirId?: string | null }) {
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-slate-900 dark:text-slate-100">{resumo.titulo}</p>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {resumo.materia || 'Sem matéria'} · {resumo.dados.topicos.length} tópicos · {dataCurta(resumo.created_at)}
+                    {resumo.materia || 'Sem matéria'} · {resumo.dados.topicos.length} tópicos · {formatDate(resumo.created_at)}
                   </p>
                 </div>
                 <button

@@ -1,6 +1,6 @@
+import { TZ } from '../lib/datas';
 import { useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
+import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   CalendarDays,
@@ -38,7 +38,7 @@ const HOJE = [
     titulo: 'Trabalho em grupo',
     ponto: 'bg-verde',
     status: 'Em andamento',
-    chip: 'bg-azul-claro text-azul dark:bg-azul/15',
+    chip: 'bg-azul-claro text-indigo-800 dark:bg-azul/15 dark:text-indigo-300',
   },
   {
     disciplina: 'Ciências',
@@ -83,7 +83,7 @@ const PERGUNTAS = [
   {
     pergunta: 'Quem consegue ver meu perfil?',
     resposta:
-      'Somente alunos que estão na mesma turma ativa que você. Nome, bio, cor e fonte ficam visíveis para esses colegas; seu e-mail nunca aparece.',
+      'Colegas das suas turmas ativas podem ver seu perfil conforme suas preferências de privacidade. Você pode limitar a exibição de foto e bio em Configurações.',
   },
   {
     pergunta: 'O As Aulas envia notas ou faltas para a escola?',
@@ -98,35 +98,11 @@ const PERGUNTAS = [
   {
     pergunta: 'Preciso instalar algum aplicativo?',
     resposta:
-      'Não. Basta abrir o As Aulas no navegador e entrar com seu nick. O tema claro ou escuro fica salvo no aparelho.',
+      'Não. Basta abrir o As Aulas no navegador e entrar com seu nick. A preferência de tema fica salva na sua conta.',
   },
 ];
 
-const DEMO_NICK = 'teste';
-const DEMO_PASSWORD = 'demo1234';
-
 export default function Inicio() {
-  const navigate = useNavigate();
-  const [demoBusy, setDemoBusy] = useState(false);
-  const [demoErro, setDemoErro] = useState<string | null>(null);
-
-  async function entrarDemo() {
-    if (demoBusy) return;
-    setDemoErro(null);
-    setDemoBusy(true);
-    try {
-      const { data: email, error: erroBusca } = await supabase.rpc('email_de_login_por_nick', { p_nick: DEMO_NICK });
-      if (erroBusca || !email) throw new Error('busca');
-      const { error } = await supabase.auth.signInWithPassword({ email, password: DEMO_PASSWORD });
-      if (error) throw error;
-      navigate('/licoes', { replace: true });
-    } catch {
-      setDemoErro('Não foi possível entrar na demonstração. Tente novamente.');
-    } finally {
-      setDemoBusy(false);
-    }
-  }
-
   return (
     <div className="min-h-dvh bg-white font-body text-tinta dark:bg-slate-950 dark:text-slate-100">
       <a
@@ -184,7 +160,7 @@ export default function Inicio() {
           />
           <div className="relative mx-auto grid max-w-6xl gap-12 px-4 pb-16 pt-12 md:grid-cols-[1.05fr_0.95fr] md:items-center md:gap-10 md:px-8 md:pb-24 md:pt-20">
             <div className="entrada">
-              <p className="inline-flex items-center gap-2 rounded-full border border-azul/20 bg-azul-claro px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-azul dark:border-azul/30 dark:bg-azul/10">
+              <p className="inline-flex items-center gap-2 rounded-full border border-azul/20 bg-azul-claro px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-indigo-800 dark:text-indigo-300 dark:border-azul/30 dark:bg-azul/10">
                 <span className="size-1.5 rounded-full bg-verde" aria-hidden="true" />
                 Escola Luiz Antoniazzi · Valinhos, SP
               </p>
@@ -410,7 +386,7 @@ export default function Inicio() {
               <ol className="grid gap-10 md:grid-cols-3 md:gap-8">
                 {PASSOS.map((passo, indice) => (
                   <li key={passo.titulo} className="relative">
-                    <span className="relative flex size-12 items-center justify-center rounded-full border border-slate-200 bg-white font-display text-lg font-semibold text-azul shadow-sm dark:border-slate-700 dark:bg-slate-900">
+                    <span className="relative flex size-12 items-center justify-center rounded-full border border-slate-200 bg-white font-display text-lg font-semibold text-indigo-800 dark:text-indigo-300 shadow-sm dark:border-slate-700 dark:bg-slate-900">
                       {indice + 1}
                     </span>
                     <h3 className="mt-5 font-display text-xl font-semibold text-marinho dark:text-white">{passo.titulo}</h3>
@@ -422,12 +398,11 @@ export default function Inicio() {
 
             <div className="mx-auto mt-12 max-w-2xl rounded-2xl border border-slate-200 bg-fundo p-6 text-center dark:border-slate-800 dark:bg-slate-900/40">
               <h3 className="font-display text-lg font-semibold text-marinho dark:text-white">Quer ver por dentro antes de criar sua conta?</h3>
-              <p className="mt-2 text-sm leading-relaxed text-tinta-suave dark:text-slate-400">Entre na conta de demonstração com um toque, sem senha. Ela já vem com lições, trabalho e prova de exemplo para marcar como concluídas — elas ficam lá para sempre e o passo a passo de como usar aparece sozinho.</p>
-              <button type="button" onClick={() => void entrarDemo()} disabled={demoBusy} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-azul px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-azul/20 transition-colors hover:bg-indigo-800 disabled:opacity-60">
-                {demoBusy ? 'Entrando…' : 'Entrar na conta de demonstração'}
+              <p className="mt-2 text-sm leading-relaxed text-tinta-suave dark:text-slate-400">Experimente uma lição, um trabalho e uma prova de exemplo. Não precisa de conta e o progresso é seu enquanto a página estiver aberta.</p>
+              <a href="/demonstracao" className="mt-4 inline-flex items-center gap-2 rounded-xl bg-azul px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-azul/20 transition-colors hover:bg-indigo-800">
+                Abrir demonstração
                 <ArrowRight className="size-4" aria-hidden="true" />
-              </button>
-              {demoErro && (<p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">{demoErro}</p>)}
+              </a>
             </div>
           </div>
         </section>
@@ -546,7 +521,7 @@ export default function Inicio() {
               Perguntas
             </a>
           </nav>
-          <p className="max-w-xs text-xs leading-relaxed text-slate-400">
+          <p className="max-w-xs text-xs leading-relaxed text-slate-600 dark:text-slate-400">
             Feito para os alunos da Escola Luiz Antoniazzi, Valinhos · SP. Disponível por enquanto só para algumas salas.
           </p>
         </div>
@@ -557,7 +532,7 @@ export default function Inicio() {
 
 function PreviaPainel() {
   const [marcada, setMarcada] = useState(false);
-  const hoje = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
+  const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: TZ, weekday: 'long', day: '2-digit', month: 'long' });
 
   return (
     <div className="relative mx-auto max-w-md">
@@ -573,7 +548,7 @@ function PreviaPainel() {
             </p>
             <p className="mt-0.5 truncate font-display text-lg font-semibold capitalize text-marinho dark:text-white">{hoje}</p>
           </div>
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-azul-claro text-azul dark:bg-azul/15">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-azul-claro text-indigo-800 dark:bg-azul/15 dark:text-indigo-300">
             <CalendarDays className="size-4" aria-hidden="true" />
           </span>
         </div>
@@ -651,7 +626,7 @@ function CabecalhoSecao({
 }) {
   return (
     <div className={centralizado ? 'mx-auto max-w-2xl text-center' : 'max-w-2xl'}>
-      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-azul">{eyebrow}</p>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-indigo-800 dark:text-indigo-300">{eyebrow}</p>
       <h2
         id={id}
         className="mt-3 font-display text-3xl font-semibold leading-tight tracking-[-0.02em] text-marinho dark:text-white sm:text-4xl"
@@ -665,7 +640,7 @@ function CabecalhoSecao({
 
 function Icone({ children }: { children: ReactNode }) {
   return (
-    <span className="inline-flex size-11 items-center justify-center rounded-xl bg-azul-claro text-azul dark:bg-azul/15">
+    <span className="inline-flex size-11 items-center justify-center rounded-xl bg-azul-claro text-indigo-800 dark:bg-azul/15 dark:text-indigo-300">
       {children}
     </span>
   );

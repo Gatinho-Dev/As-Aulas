@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const estado = vi.hoisted(() => ({
+  contador: null as number | null,
   notificacoes: [] as { id: string; kind: string }[],
   lidas: [] as string[],
   prefs: { notif_avisos: true, notif_atividades: true, notif_eventos: true } as Record<string, boolean>,
@@ -9,17 +10,24 @@ const estado = vi.hoisted(() => ({
 
 vi.mock('../lib/supabase', () => ({
   supabase: {
+    rpc: async () => estado.contador == null
+      ? { data: null, error: { code: 'PGRST202' } }
+      : { data: estado.contador, error: null },
     from: (tabela: string) => ({
       select: () => {
-        if (tabela === 'notifications') return Promise.resolve({ data: estado.notificacoes, error: null });
-        if (tabela === 'notification_reads') {
-          return {
-            eq: () =>
-              Promise.resolve({
-                data: estado.lidas.map((notification_id) => ({ notification_id })),
-                error: estado.erroLidas ? { message: estado.erroLidas } : null,
-              }),
+        if (tabela === 'notifications' || tabela === 'notification_reads') {
+          const leituras = tabela === 'notification_reads';
+          const lista = leituras ? estado.lidas.map((notification_id) => ({ notification_id })) : estado.notificacoes;
+          const query = {
+            eq: () => query,
+            order: () => query,
+            range: (inicio: number, fim: number) => Promise.resolve({
+              data: lista.slice(inicio, fim + 1),
+              count: lista.length,
+              error: leituras && estado.erroLidas ? { message: estado.erroLidas } : null,
+            }),
           };
+          return query;
         }
         return {
           eq: () => ({ maybeSingle: () => Promise.resolve({ data: estado.prefs, error: null }) }),
@@ -41,10 +49,22 @@ const tresNaoLidasDeDoisTipos = [
 
 describe('loadUnreadCount', () => {
   beforeEach(() => {
+    estado.contador = null;
     estado.notificacoes = tresNaoLidasDeDoisTipos;
     estado.lidas = ['n1', 'n2'];
     estado.prefs = { notif_avisos: true, notif_atividades: true, notif_eventos: true };
     estado.erroLidas = null;
+  });
+
+  it('usa o total fornecido pelo banco sem baixar o histórico', async () => {
+    estado.contador = 1280;
+    expect(await loadUnreadCount('usuario-1')).toBe(1280);
+  });
+
+  it('considera páginas além das 100 primeiras e leituras antigas', async () => {
+    estado.notificacoes = Array.from({length: 1050}, (_, i) => ({id: String(i), kind: 'novo_aviso'}));
+    estado.lidas = estado.notificacoes.slice(0, 1010).map((n) => n.id);
+    expect(await loadUnreadCount('usuario-1')).toBe(40);
   });
 
   it('subtrai as notificações lidas do total', async () => {

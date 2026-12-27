@@ -30,6 +30,7 @@ values
   ('6º ano A', 6, 'manha', true),
   ('6º ano B', 6, 'manha', true),
   ('6º ano C', 6, 'manha', true),
+  ('6º ano D', 6, 'manha', true),
   ('7º ano A', 7, 'manha', true),
   ('7º ano B', 7, 'manha', true),
   ('7º ano C', 7, 'manha', true),

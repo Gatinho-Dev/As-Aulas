@@ -1,3 +1,4 @@
+import { formatDate } from '../lib/datas';
 import { useEffect, useState } from 'react';
 import { CalendarDays, FileText, Layers, ListChecks, Trash2 } from 'lucide-react';
 import {
@@ -32,11 +33,6 @@ const ICONE = {
   resumo: FileText,
   plano: CalendarDays,
 } as const;
-
-function dataCurta(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('pt-BR');
-}
 
 export default function MeusMateriais({
   onAbrir,
@@ -126,7 +122,7 @@ export default function MeusMateriais({
                 </div>
                 <p className="font-semibold text-slate-900 dark:text-slate-100">{material.titulo}</p>
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  {material.materia || 'Sem matéria'} · {material.detalhe} · {dataCurta(material.created_at)}
+                  {material.materia || 'Sem matéria'} · {material.detalhe} · {formatDate(material.created_at)}
                 </p>
                 <div className="mt-auto flex items-center gap-2">
                   <button

@@ -1,3 +1,4 @@
+import { dayKey } from '../lib/datas';
 import { supabase } from '../lib/supabase';
 import { invocarTutor, type ErroTutor } from './tutorApi';
 
@@ -437,7 +438,7 @@ export async function excluirPlano(id: string): Promise<boolean> {
 // ---------- visão geral ----------
 
 function hojeBrasilia(): string {
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  return dayKey(new Date());
 }
 
 export type VisaoGeral = {

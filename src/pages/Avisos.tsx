@@ -1,23 +1,14 @@
+import { textoComparavel } from '../lib/busca';
+import ListaEmPartes from '../components/ListaEmPartes';
+import { linkWeb } from '../lib/links';
+import { carregarAvisos, type Aviso } from '../lib/avisos';
+import { useFiltros } from '../lib/useFiltros';
+import ErroDados from '../components/ErroDados';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
 import { useTurmaPrincipal } from '../lib/useTurmaPrincipal';
 import AutorConteudo from '../components/AutorConteudo';
-import type { AutorResumo } from '../lib/pessoa';
-import { formatDateTime } from './assignmentUtils';
-
-type Aviso = {
-  id: string;
-  title: string;
-  body: string;
-  category: string;
-  importance: 'normal' | 'importante' | 'urgente';
-  is_global: boolean;
-  link_url: string | null;
-  published_at: string;
-  autor: AutorResumo | null;
-  announcement_targets: { class_id: string; classes: { name: string } | null }[];
-};
+import { avisoDaTurma, formatDateTime } from './assignmentUtils';
 
 const CATEGORIAS: Record<string, string> = {
   geral: 'Geral',
@@ -30,54 +21,53 @@ const CATEGORIAS: Record<string, string> = {
 };
 
 export default function Avisos() {
+  const { parametros: params, alterar } = useFiltros();
+  const alvo = params.get('aviso');
   const [avisos, setAvisos] = useState<Aviso[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busca, setBusca] = useState('');
-  const [categoria, setCategoria] = useState('');
-  const [turma, setTurma] = useState('');
-  const { principalId, principal } = useTurmaPrincipal();
+  const categoria = params.get('categoria') ?? '';
+  const escolhaTurma = params.get('turma');
+  const { principalId, principal, minhasTurmas, carregando, erro: erroTurma } = useTurmaPrincipal();
+  const turma = escolhaTurma ?? principalId ?? '';
 
   useEffect(() => {
-    void (async () => {
-      const { data, error: err } = await supabase
-        .from('announcements')
-        .select(
-          'id, title, body, category, importance, is_global, link_url, published_at, autor:profiles!announcements_author_id_fkey(display_name, avatar_path, accent_color), announcement_targets(class_id, classes(name))',
-        )
-        .eq('status', 'publicado')
-        .order('published_at', { ascending: false });
-      if (err) {
-        setError('Não foi possível carregar os avisos. Verifique sua conexão e tente novamente.');
-        setAvisos([]);
-        return;
-      }
-      setAvisos((data ?? []) as unknown as Aviso[]);
-    })();
-  }, []);
-
-  useEffect(() => {
-    if (principalId && !turma) setTurma(principalId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [principalId]);
+    let ativo = true;
+    setAvisos(null);
+    setError(null);
+    carregarAvisos(alvo)
+      .then((lista) => {
+        if (ativo) setAvisos(lista);
+      })
+      .catch(() => {
+        if (ativo) setError('Não foi possível carregar os avisos. Verifique sua conexão e tente novamente.');
+      });
+    return () => {
+      ativo = false;
+    };
+  }, [alvo]);
 
   const turmas = useMemo(() => {
     const mapa = new Map<string, string>();
+    for (const t of minhasTurmas ?? []) mapa.set(t.class_id, t.name);
     for (const a of avisos ?? [])
       for (const t of a.announcement_targets) if (t.classes) mapa.set(t.class_id, t.classes.name);
     return [...mapa.entries()];
-  }, [avisos]);
+  }, [minhasTurmas, avisos]);
 
   const filtrados = useMemo(() => {
-    const termo = busca.trim().toLocaleLowerCase('pt-BR');
+    const termo = textoComparavel(busca);
     return (avisos ?? []).filter((a) => {
+      if (alvo) return a.id === alvo;
       if (categoria && a.category !== categoria) return false;
-      if (turma && !a.announcement_targets.some((t) => t.class_id === turma)) return false;
-      if (termo && !`${a.title} ${a.body}`.toLocaleLowerCase('pt-BR').includes(termo)) return false;
+      if (!avisoDaTurma(a, turma)) return false;
+      if (termo && !textoComparavel(`${a.title} ${a.body}`).includes(termo)) return false;
       return true;
     });
-  }, [avisos, busca, categoria, turma]);
+  }, [avisos, busca, categoria, turma, alvo]);
 
-  if (avisos === null) {
+  if (erroTurma || error) return <ErroDados mensagem={erroTurma || error!} />;
+  if (carregando || avisos === null) {
     return (
       <div className="space-y-3" role="status" aria-label="Carregando avisos">
         {[0, 1, 2].map((i) => (
@@ -92,66 +82,82 @@ export default function Avisos() {
       <h1 id="titulo-avisos" className="text-2xl font-bold">
         Mural de avisos
       </h1>
-      {principal && (
-        <p className="text-sm text-slate-600 dark:text-slate-400" role="status">
-          Mostrando a turma principal <strong>{principal.name}</strong>. Para ver outra, troque o filtro ou{' '}
-          <Link to="/turmas" className="font-medium text-indigo-800 hover:underline dark:text-indigo-300">
-            troque a turma principal
-          </Link>
-          .
-        </p>
+      {alvo ? (
+        <Link
+          to="/avisos"
+          className="inline-block text-sm font-semibold text-indigo-800 underline dark:text-indigo-300"
+        >
+          ← Voltar ao mural de avisos
+        </Link>
+      ) : (
+        <>
+          {principal && turma === principalId && (
+            <p className="text-sm text-slate-600 dark:text-slate-400" role="status">
+              Mostrando a turma principal <strong>{principal.name}</strong>. Para ver outra, troque o filtro ou{' '}
+              <Link to="/turmas" className="font-medium text-indigo-800 hover:underline dark:text-indigo-300">
+                troque a turma principal
+              </Link>
+              .
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-3">
+            <label className="min-w-[12rem] flex-1 text-sm">
+              <span className="sr-only">Pesquisar avisos</span>
+              <input
+                type="search"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Pesquisar avisos"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </label>
+            <label className="text-sm">
+              <span className="sr-only">Filtrar por categoria</span>
+              <select
+                value={categoria}
+                onChange={(e) => alterar('categoria', e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+              >
+                <option value="">Todas as categorias</option>
+                {Object.entries(CATEGORIAS).map(([v, label]) => (
+                  <option key={v} value={v}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-sm">
+              <span className="sr-only">Filtrar por turma</span>
+              <select
+                value={turma}
+                onChange={(e) => alterar('turma', e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+              >
+                <option value="">Todas as minhas turmas</option>
+                {turmas.map(([id, nome]) => (
+                  <option key={id} value={id}>
+                    {nome}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </>
       )}
-
-      {error && (
-        <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
-          {error}
-        </p>
-      )}
-
-      <div className="flex flex-wrap gap-3">
-        <label className="min-w-[12rem] flex-1 text-sm">
-          <span className="sr-only">Pesquisar avisos</span>
-          <input
-            type="search"
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Pesquisar avisos"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-          />
-        </label>
-        <label className="text-sm">
-          <span className="sr-only">Filtrar por categoria</span>
-          <select value={categoria} onChange={(e) => setCategoria(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
-            <option value="">Todas as categorias</option>
-            {Object.entries(CATEGORIAS).map(([v, label]) => (
-              <option key={v} value={v}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-sm">
-          <span className="sr-only">Filtrar por turma</span>
-          <select value={turma} onChange={(e) => setTurma(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
-            <option value="">Todas as minhas turmas</option>
-            {turmas.map(([id, nome]) => (
-              <option key={id} value={id}>
-                {nome}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
       {filtrados.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 p-10 text-center dark:border-slate-700">
           <p className="font-medium">
-            {avisos.length === 0 ? 'Ainda não há avisos publicados.' : 'Nenhum aviso encontrado com esses filtros.'}
+            {alvo
+              ? 'Este aviso expirou ou não está disponível para a sua conta.'
+              : avisos.length === 0
+                ? 'Ainda não há avisos publicados.'
+                : 'Nenhum aviso encontrado com esses filtros.'}
           </p>
         </div>
       ) : (
-        <ul className="space-y-3">
-          {filtrados.map((a) => {
+        <ListaEmPartes itens={filtrados} nome="avisos" className="space-y-3">
+          {(a) => {
             const destaque = a.importance !== 'normal';
             return (
               <li
@@ -181,17 +187,25 @@ export default function Avisos() {
                 <p className="mt-2 text-xs text-slate-500">
                   {a.is_global
                     ? 'Para toda a escola'
-                    : `Turmas: ${a.announcement_targets.map((t) => t.classes?.name).filter(Boolean).join(', ')}`}
+                    : `Turmas: ${a.announcement_targets
+                        .map((t) => t.classes?.name)
+                        .filter(Boolean)
+                        .join(', ')}`}
                 </p>
-                {a.link_url && (
-                  <a href={a.link_url} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-medium text-indigo-800 hover:underline dark:text-indigo-300">
+                {linkWeb(a.link_url) && (
+                  <a
+                    href={a.link_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 inline-block text-sm font-medium text-indigo-800 hover:underline dark:text-indigo-300"
+                  >
                     Abrir link relacionado
                   </a>
                 )}
               </li>
             );
-          })}
-        </ul>
+          }}
+        </ListaEmPartes>
       )}
     </section>
   );
